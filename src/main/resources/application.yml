@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: mediq-backend
+
+  # Datasource defaults match docker-compose.yml (local dev).
+  # Override with SPRING_DATASOURCE_* environment variables (CI, production).
+  datasource:
+    url: jdbc:postgresql://localhost:5432/mediq
+    username: mediq
+    password: mediq_dev_password
+
+  jpa:
+    hibernate:
+      # Schema is managed by SQL migrations (Flyway, ADR-001 #10); Hibernate only validates.
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        # Timestamps are stored in UTC (ADR-001 #9).
+        jdbc:
+          time_zone: UTC
