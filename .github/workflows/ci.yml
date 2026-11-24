@@ -20,18 +20,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    env:
-      # Same variables feed docker-compose.yml (service setup) and Spring Boot (datasource override).
-      POSTGRES_DB: mediq
-      POSTGRES_USER: mediq
-      POSTGRES_PASSWORD: mediq_ci_password
-      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/mediq
-      SPRING_DATASOURCE_USERNAME: mediq
-      SPRING_DATASOURCE_PASSWORD: mediq_ci_password
-
     steps:
       - name: Check out code
         uses: actions/checkout@v4
+
+      - name: Create .env from .env.example with random secrets
+        run: |
+          cp .env.example .env
+          sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" .env
+          sed -i "s/^MINIO_ROOT_PASSWORD=.*/MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)/" .env
 
       - name: Validate Docker Compose file
         run: docker compose config --quiet

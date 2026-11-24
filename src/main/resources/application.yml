@@ -2,12 +2,15 @@ spring:
   application:
     name: mediq-backend
 
-  # Datasource defaults match docker-compose.yml (local dev).
-  # Override with SPRING_DATASOURCE_* environment variables (CI, production).
+  # Load local settings from .env (same file docker compose uses). Real environment variables take precedence,
+  # so CI and production can inject them without a .env file. Missing variables fail fast at startup.
+  config:
+    import: optional:file:.env[.properties]
+
   datasource:
-    url: jdbc:postgresql://localhost:5432/mediq
-    username: mediq
-    password: mediq_dev_password
+    url: jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
 
   jpa:
     hibernate:
