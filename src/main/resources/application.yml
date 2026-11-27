@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: mediq-backend
+
+  # Load local settings from .env (same file docker compose uses). Real environment variables take precedence,
+  # so CI and production can inject them without a .env file. Missing variables fail fast at startup.
+  config:
+    import: optional:file:.env[.properties]
+
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+
+  jpa:
+    hibernate:
+      # Schema is managed by SQL migrations (Flyway, ADR-001 #10); Hibernate only validates.
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        # Timestamps are stored in UTC (ADR-001 #9).
+        jdbc:
+          time_zone: UTC
