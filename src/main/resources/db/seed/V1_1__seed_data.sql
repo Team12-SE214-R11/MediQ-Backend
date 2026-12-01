@@ -2,7 +2,7 @@
 -- Nguồn nội dung: MediQ-Prototype/src/mock/seed.ts (bác sĩ, tag, câu hỏi, bài viết, bình luận).
 -- Mật khẩu chung của 3 tài khoản mẫu: MediQ@1234 (BCrypt cost 12, hash bên dưới; không lưu bản rõ).
 -- CẢNH BÁO: tài khoản mẫu có mật khẩu công khai. KHÔNG chạy migration này trên production;
---           xem application.yml (spring.flyway.locations) để tách db/seed khỏi db/migration.
+--           File nằm ở db/seed, chỉ chạy khi đặt thêm classpath:db/seed vào spring.flyway.locations (dev/demo).
 -- Thời gian dùng now() - interval để dữ liệu luôn 'mới' tương đối, giống ago() trong seed.ts.
 -- ID cố định để Postman/test tham chiếu được (00000000-0000-4000-8xxx-...).
 
