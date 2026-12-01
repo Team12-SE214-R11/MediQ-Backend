@@ -37,6 +37,9 @@ services:
       # Inside the compose network the database is reached by service name on its container port.
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-${MINIO_ROOT_USER:?MINIO_ROOT_USER is not set}}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is not set}}
     depends_on:
       postgres:
         condition: service_healthy
