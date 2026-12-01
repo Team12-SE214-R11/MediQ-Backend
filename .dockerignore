@@ -6,3 +6,10 @@ target
 .env
 certs
 *.log
+
+# Documentation for contributors and agents (not needed in the image)
+AGENTS.md
+CONTRIBUTING.md
+FOLDER_STRUCTURE.md
+ERROR_CODES.md
+agent-docs

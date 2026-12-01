@@ -1,0 +1,153 @@
+# Code Conventions - MediQ Backend
+
+Coding standards, architecture rules and naming conventions for the **MediQ** Spring Boot backend. Design background lives in `MediQ-Docs` (ADR-001, Component Diagram, Database Conventions).
+
+---
+
+## 1. Architecture: Modules, Layers, Dependencies
+
+MediQ is a **modular monolith organised by feature** (`com.mediq.<module>`), not by global technical layer. Inside a module the usual layers apply:
+
+```
+Controller (HTTP, validation, role checks)
+      ↓
+Service (business rules, transactions)
+      ↓
+Repository (Spring Data JPA, explicit SQL filters)
+      ↓
+PostgreSQL
+```
+
+### Layer Responsibilities
+- **Controller**: routing, `@Valid`, `@PreAuthorize`, status codes. No business logic, no repository calls, no `@Transactional`. Accepts and returns **DTOs only**.
+- **Service**: business rules, cross-entity validation, state transitions (for example `PENDING → APPROVED`), `@Transactional`, calls to adapters, `AuditLogService` and `NotificationService`.
+- **Repository**: persistence and queries only. Soft-delete filtering is written explicitly (see section 6).
+- **Entity**: JPA mapping of one table. Keep state encapsulated; no business workflow inside entities.
+- **DTO**: Java `record` for requests and responses.
+
+### Module Dependency Rules (NFR-09.1)
+Allowed direction, from the Component Diagram:
+
+```
+common → {security, audit, notification} → user → {auth, verification, content} → social → moderation → job
+```
+
+1. A module may call only modules to its **left**. Never create a cycle.
+2. Call another module **only through its public service interface**. Never import its repository or entity.
+3. If a lower module needs behaviour owned by a higher one, the lower module defines an **interface** and the higher module implements it (example: `security.OwnershipChecker` implemented by `content` and `social`).
+4. `common` knows no module. Infrastructure interfaces (`StorageAdapter`, `MailAdapter`) live in `common`.
+5. Multi-entity business operations run in **one transaction** opened by the highest-layer service (for example `moderation` resolving a report calls `content` and `social` inside one `@Transactional`).
+
+There is no automated architecture test; reviewers enforce these rules in PRs.
+
+---
+
+## 2. Naming Conventions
+
+| Item | Convention | Example |
+| :--- | :--- | :--- |
+| Package | lowercase | `com.mediq.verification` |
+| Controller | `<Feature>Controller` | `AdminVerificationController` |
+| Service interface | `<Feature>Service` | `VerificationService` |
+| Service implementation | `<Feature>ServiceImpl` | `VerificationServiceImpl` |
+| Repository | `<Entity>Repository` | `QuestionRepository` |
+| Entity | PascalCase singular noun | `Account`, `Question`, `DoctorVerification` |
+| Request DTO | `<Action><Thing>Request` | `SubmitVerificationRequest` |
+| Response DTO | `<Thing>Response` or `<Thing>Summary` | `QuestionResponse`, `AuthorSummary` |
+| Error code enum | `<Module>ErrorCode` | `VerificationErrorCode` |
+| Constants | `UPPER_SNAKE_CASE` | `MAX_IMAGES_PER_QUESTION` |
+| Enum values | `UPPER_SNAKE_CASE`, equal to SRS section 1.3 and the DB `CHECK` | `PENDING`, `VERIFIED_DOCTOR` |
+| Test class | `<Class>Test` / `<Feature>IntegrationTest` | `VerificationServiceTest` |
+
+Do not compare against role or status string literals (`"ADMIN"`); use the enums. Do not declare enums or constants inside DTOs or service classes when other classes need them.
+
+---
+
+## 3. REST API Design (contract-first)
+
+- `openapi.yaml` in `MediQ-Docs` is the single source of truth (ADR-001 #21). Match its paths, field names, status codes and error codes exactly.
+- Base path `/api/v1`. Plural nouns in kebab-case: `/api/v1/questions`, `/api/v1/admin/verifications/{id}/approve`.
+- JSON fields are `camelCase`; DB columns are `snake_case`. Enums keep `UPPER_SNAKE_CASE`.
+- Time values are ISO 8601 UTC ending in `Z` (ADR #9). The client formats them to GMT+7.
+- Status codes: `200` read / update, `201` create with `Location` or body, `204` delete with no body, `4xx` per `ERROR_CODES.md`.
+- **Pagination** (NFR-01.3, max `size` 20): offset (`page`, `size`) for Admin lists, search, tags and history; cursor (`cursor`, `size`) for feed, comments, notifications, bookmarks. No list endpoint may return an unbounded result.
+- Validation: `@Valid` on every `@RequestBody`; constraints on DTO fields (`@NotBlank`, `@Size`, `@Pattern`, ...). Trim and reject blank text (NFR-06.3). Limits come from NFR-06.13.
+- Authorization: `@PreAuthorize` for role (`NORMAL_USER`, `VERIFIED_DOCTOR`, `ADMIN`; wrong role → `ROLE_NOT_ALLOWED`), and the ownership check for edit / delete (`NOT_OWNER`). Admin cannot create or interact with content (BR-03).
+
+---
+
+## 4. Service & Transaction Management
+
+- Use `@Transactional` for writes and `@Transactional(readOnly = true)` for reads, on **services** only.
+- **Fail early**: validate preconditions at the top of the method and throw `AppException` with a code from `ERROR_CODES.md`.
+- State machines (account, content, verification, report, image, notification, vote) are enforced in the service, not trusted from the client. See `MediQ-Docs/.../05-State-Diagrams`.
+- No slow external calls inside a transaction. Email goes through the `email_outbox` table (written in the same transaction, sent by a job). Object-storage writes use compensating deletes if the database step fails (NFR-10.6).
+- Every admin action writes an audit row through `AuditLogService` in the same transaction.
+- Notifications are created in the same transaction as the event that causes them.
+
+---
+
+## 5. DTOs & Mapping
+
+- **Never return JPA entities** from controllers. Doing so risks lazy-loading errors, serialization cycles and leaking columns.
+- Use `record` DTOs:
+  ```java
+  public record CreateQuestionRequest(
+      @NotBlank @Size(max = 300) String title,
+      @NotBlank String body,
+      @Size(max = 5) List<UUID> imageIds,
+      @Size(max = 5) List<UUID> tagIds
+  ) {}
+  ```
+- **Never expose** `password_hash`, `totp_secret`, `token_hash`, passkey `public_key`, license `object_key`, `ip_address` or MinIO object keys. Return URLs through the media gateway only (NFR-04.12).
+- Derived values are computed on read, not stored: Doctor Badge (`verifiedDoctor`), years of experience, reply and comment counts. The exception is the denormalised `score` kept in the same transaction as the vote.
+- Keep mapping in small mapper classes next to the DTOs.
+
+---
+
+## 6. Database & JPA Rules
+
+Full rules: `MediQ-Docs/.../03-Database/00-Conventions-And-ERD-Overview.md`.
+
+- **Schema is owned by Flyway** (`db/migration/V<n>__<description>.sql`, plain SQL). `spring.jpa.hibernate.ddl-auto=validate`. Never edit a migration that was merged; add a new one.
+- Primary keys are `UUID` generated by the database (`gen_random_uuid()`).
+- Timestamps are `TIMESTAMPTZ` in UTC; use `Instant` in Java. `updated_at` is set by a DB trigger, not by the application.
+- Enums are stored as `VARCHAR` with a `CHECK`; map with `@Enumerated(EnumType.STRING)`.
+- **Soft delete is explicit**: add `WHERE deleted_at IS NULL` to repository queries. Do not use `@SQLRestriction` / `@Where`. Admin queries may read deleted rows on purpose.
+- **Polymorphic references** use `<prefix>_type` + `<prefix>_id` with no foreign key (`target_type/target_id`, `owner_type/owner_id`, ...). The service validates the target.
+- **Content is three tables** (`questions`, `articles`, `comments`); do not use JPA `@Inheritance`.
+- Append-only tables (`audit_logs`, `revisions`, `verification_history_entries`) are never updated or deleted by code.
+- Every foreign key has an index. Feeds use keyset `(created_at DESC, id DESC)` queries for cursors.
+- Full-text search uses the generated `tsvector` columns and `fn_unaccent_immutable`; keep the query in the repository.
+
+---
+
+## 7. Exception Handling
+
+- Throw `AppException(<Module>ErrorCode.X)` (optionally with `details`). All errors are formatted by `common.api.GlobalExceptionHandler` into the envelope in `ERROR_CODES.md`.
+- Bean Validation failures map to `422 VALIDATION_FAILED` with `errors[]`; unreadable JSON maps to `400 MALFORMED_REQUEST`.
+- Never include SQL, stack traces or class names in a response. Log the cause server-side.
+- Login errors must not reveal whether an email exists (`INVALID_CREDENTIALS` for both cases).
+
+---
+
+## 8. Security, Privacy & Configuration
+
+- **Passwords**: store only a strong hash (NFR-04.1). Policy 8–64 chars with lower, upper, digit, special (NFR-04.2).
+- **Tokens**: access token 15 min kept in client memory; refresh token 7 days in an `HttpOnly; Secure; SameSite=Strict` cookie, rotated on each use. Reuse of a rotated token revokes the chain. Endpoints that use the cookie check `Origin` / `Referer` (CSRF).
+- **Instant revocation** (NFR-04.6): `JwtAuthenticationFilter` checks the Redis blacklist (`revoked_account:{accountId}`, JTI) after signature validation → `401 TOKEN_REVOKED`.
+- **Uploads**: verify MIME type and magic bytes with Apache Tika, never trust the extension (NFR-04.11); max 10 MB per image; license images go only to the private bucket.
+- **Secrets**: never hard-code credentials (NFR-04.10). Read them from environment variables defined in `.env.example`. Do not commit `.env`.
+- **Logging**: never log passwords, tokens, TOTP secrets, reset or verification tokens, full email addresses or license image content. Log ids: `log.info("Approved verification {} by admin {}", verificationId, adminId);`.
+- **Config files** use the `.yml` extension (`application.yml`, `docker-compose.yml`).
+- **Synthetic data only** in tests, seeds and docs.
+
+---
+
+## 9. General Java Style
+
+- Java 21: use `record`, `switch` expressions, `var` for obvious local types, text blocks for SQL.
+- Prefer constructor injection (a single constructor needs no `@Autowired`); fields are `final`.
+- Keep methods short and named for the business action (`approve`, `resolveReport`).
+- Comment the **why** (a business rule id such as `BR-11`, a trade-off), not the what.
+- Remove unused imports and dead code before opening a PR.
