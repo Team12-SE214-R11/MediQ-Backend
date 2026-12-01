@@ -23,9 +23,8 @@ spring:
         jdbc:
           time_zone: UTC
 
-
-  # Flyway (ADR-001 #10): V1 = lược đồ 25 bảng, V1_1 = dữ liệu mẫu dev/demo.
-  # Production: bỏ db/seed khỏi locations hoặc đặt V1_1 vào thư mục riêng (xem ghi chú trong V1_1__seed_data.sql).
+  # Flyway (ADR-001 #10): V1 = lược đồ 25 bảng. Dữ liệu mẫu (db/seed, mật khẩu công khai) KHÔNG nằm ở đây:
+  # cấu hình mặc định là của production. Chỉ application-dev.yml (profile "dev") thêm classpath:db/seed.
   flyway:
     enabled: true
     locations: classpath:db/migration

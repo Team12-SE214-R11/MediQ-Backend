@@ -60,4 +60,9 @@ class FlywaySeedIsolationTest {
 		Resource[] seeds = new PathMatchingResourcePatternResolver().getResources("classpath:" + SEED_DIR + "/*.sql");
 		assertThat(Arrays.stream(seeds).map(Resource::getFilename)).containsExactly("V1_1__seed_data.sql");
 	}
+
+	@Test
+	void seedIsOnlyEnabledByDevProfile() {
+		assertThat(locations(yaml("application-dev.yml"))).isEqualTo(DEFAULT_LOCATION + ",classpath:" + SEED_DIR);
+	}
 }
