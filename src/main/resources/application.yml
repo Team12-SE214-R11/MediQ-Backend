@@ -22,3 +22,12 @@ spring:
         # Timestamps are stored in UTC (ADR-001 #9).
         jdbc:
           time_zone: UTC
+
+
+  # Flyway (ADR-001 #10): V1 = lược đồ 25 bảng, V1_1 = dữ liệu mẫu dev/demo.
+  # Production: bỏ db/seed khỏi locations hoặc đặt V1_1 vào thư mục riêng (xem ghi chú trong V1_1__seed_data.sql).
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
