@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ElementKind;
 import jakarta.validation.Path;
 
 import org.springframework.context.MessageSourceResolvable;
@@ -62,7 +63,7 @@ final class ValidationErrorMapper {
 
 	static List<FieldErrorItem> fromViolations(Collection<ConstraintViolation<?>> violations) {
 		return onePerField(violations.stream()
-			.map(violation -> fromViolation(lastNodeName(violation.getPropertyPath()), violation))
+			.map(violation -> fromViolation(fieldPath(violation.getPropertyPath()), violation))
 			.toList());
 	}
 
@@ -168,14 +169,38 @@ final class ValidationErrorMapper {
 		return name == null || name.isEmpty() ? parameter.getParameterName() : name;
 	}
 
-	private static String lastNodeName(Path path) {
-		String name = "";
+	/**
+	 * The field as the client sent it: the property chain of the validated object, with an index for each collection
+	 * element ({@code profile.email}, {@code contacts[1].email}, {@code tags[1]}). Method and parameter names are
+	 * internal and dropped, unless the parameter itself failed ({@code size}).
+	 */
+	static String fieldPath(Path path) {
+		List<Path.Node> nodes = new ArrayList<>();
 		for (Path.Node node : path) {
-			if (node.getName() != null) {
-				name = node.getName();
+			switch (node.getKind()) {
+				case METHOD, CONSTRUCTOR, CROSS_PARAMETER, RETURN_VALUE -> {
+				}
+				default -> nodes.add(node);
 			}
 		}
-		return name;
+		if (nodes.size() > 1 && nodes.get(0).getKind() == ElementKind.PARAMETER) {
+			nodes.remove(0);
+		}
+
+		StringBuilder field = new StringBuilder();
+		for (Path.Node node : nodes) {
+			if (node.isInIterable()) {
+				field.append('[').append(node.getIndex() != null ? node.getIndex() : node.getKey()).append(']');
+			}
+			boolean named = node.getKind() == ElementKind.PROPERTY || node.getKind() == ElementKind.PARAMETER;
+			if (named && node.getName() != null) {
+				if (!field.isEmpty()) {
+					field.append('.');
+				}
+				field.append(node.getName());
+			}
+		}
+		return field.toString();
 	}
 
 }
