@@ -25,6 +25,9 @@ services:
     image: redis:7-alpine
     container_name: mediq-redis
     restart: unless-stopped
+    # Redis holds only short-lived token and challenge keys. The cap keeps a key leak from using all host memory.
+    # noeviction, never an LRU policy: a revoked-token key must not be dropped to make room (NFR-04.6).
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
     ports:
       - "${REDIS_PORT:?REDIS_PORT is not set (copy .env.example to .env)}:6379"
     volumes:

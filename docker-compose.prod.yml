@@ -76,7 +76,10 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is not set}"]
+    # Redis holds only short-lived token and challenge keys. The cap keeps a key leak from using all host memory.
+    # noeviction, never an LRU policy: a revoked-token key must not be dropped to make room (NFR-04.6).
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is not set}",
+      "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is not set}
     volumes:
