@@ -46,10 +46,7 @@ Add every new code here **in the same change** that introduces it: the frontend 
 
 ### Success and Pagination Shapes
 
-Successful responses return the resource directly (no wrapper). Lists are paged, **max 20 items per page** (NFR-01.3):
-
-- Offset (Admin lists, search, tag management, history): `{ "items": [], "page": 1, "size": 20, "totalItems": 85, "totalPages": 5 }`
-- Cursor (feeds, comments, notifications, bookmarks): `{ "items": [], "size": 20, "nextCursor": "…", "hasMore": true }`
+See `agent-docs/code_conventions.md` section 3 (REST API Design). This file covers errors only.
 
 ---
 

@@ -66,13 +66,45 @@ Do not compare against role or status string literals (`"ADMIN"`); use the enums
 ## 3. REST API Design (contract-first)
 
 - `openapi.yaml` in `MediQ-Docs` is the single source of truth (ADR-001 #21). Match its paths, field names, status codes and error codes exactly.
-- Base path `/api/v1`. Plural nouns in kebab-case: `/api/v1/questions`, `/api/v1/admin/verifications/{id}/approve`.
+- Every endpoint lives under `/api/v1`. The prefix is added automatically (`common.api.ApiWebConfig`) to `@RestController` classes in `com.mediq`, so **mappings must not repeat it**: write `@RequestMapping("/questions")`.
+- Plural nouns in kebab-case: `/questions`, `/admin/verification-requests/{requestId}/approve`.
 - JSON fields are `camelCase`; DB columns are `snake_case`. Enums keep `UPPER_SNAKE_CASE`.
-- Time values are ISO 8601 UTC ending in `Z` (ADR #9). The client formats them to GMT+7.
-- Status codes: `200` read / update, `201` create with `Location` or body, `204` delete with no body, `4xx` per `ERROR_CODES.md`.
-- **Pagination** (NFR-01.3, max `size` 20): offset (`page`, `size`) for Admin lists, search, tags and history; cursor (`cursor`, `size`) for feed, comments, notifications, bookmarks. No list endpoint may return an unbounded result.
-- Validation: `@Valid` on every `@RequestBody`; constraints on DTO fields (`@NotBlank`, `@Size`, `@Pattern`, ...). Trim and reject blank text (NFR-06.3). Limits come from NFR-06.13.
+- Time values are `Instant`, serialized as ISO 8601 UTC ending in `Z` (ADR #9); fractional seconds are allowed. The client formats them to GMT+7.
+- Validation: `@Valid` on every `@RequestBody`; constraints on DTO fields (`@NotBlank`, `@Size`, `@Pattern`, ...). Limits come from NFR-06.13.
 - Authorization: `@PreAuthorize` for role (`NORMAL_USER`, `VERIFIED_DOCTOR`, `ADMIN`; wrong role → `ROLE_NOT_ALLOWED`), and the ownership check for edit / delete (`NOT_OWNER`). Admin cannot create or interact with content (BR-03).
+
+### Input Trimming
+
+Every incoming string (JSON body, query, path, form) is stripped of surrounding whitespace **before** validation (SRS 3.1.3.1, NFR-06.3). Do not trim again in services.
+
+**Passwords are trimmed too**, on every endpoint including login, so a password is always checked in the same form it was stored. A password made only of spaces is rejected by `@NotBlank`.
+
+Trimming applies to HTTP input only; the application's `JsonMapper` bean does not trim.
+
+### Success Responses
+
+**No envelope** (`{success, data}`): return the DTO itself; the HTTP status says whether it worked. Errors use the envelope in `ERROR_CODES.md`.
+
+| Case | Status | Controller returns |
+| :--- | :---: | :--- |
+| Read, update, action with a result | 200 | the DTO |
+| Create | 201 | `ResponseEntity.status(HttpStatus.CREATED).body(dto)` (the contract uses no `Location` header) |
+| Nothing to return (delete, logout, change password) | 204 | `ResponseEntity.noContent().build()` |
+| Contract says `MessageResponse` | 200 | `new MessageResponse("...")` |
+
+- A field without a value is sent as `null`, never omitted; an empty collection is `[]`. Do not set `NON_NULL` / `NON_EMPTY` inclusion.
+- A success body carries no `message` unless the contract declares one.
+
+### Lists
+
+Max `size` is 20; no list endpoint may return an unbounded result (NFR-01.3). The shared classes for these two shapes are **not built yet**.
+
+| Kind | Used for | Body |
+| :--- | :--- | :--- |
+| Offset (`page` from 1, `size`) | Admin lists, search, tags, revision and verification history | `{ "items": [], "page": 1, "size": 20, "totalItems": 85, "totalPages": 5 }` |
+| Cursor (`cursor`, `size`), ordered by `(createdAt, id)` | Feeds, comments, notifications, bookmarks | `{ "items": [], "size": 20, "nextCursor": "…", "hasMore": true, "totalItems": null }` |
+
+`size` defaults to 20 and is the requested size. A `page` beyond `totalPages` returns `items: []`. A `size` outside 1–20 or a bad cursor returns `422 VALIDATION_FAILED`.
 
 ---
 
