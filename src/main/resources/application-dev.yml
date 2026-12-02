@@ -1,0 +1,5 @@
+# Profile "dev": thêm dữ liệu mẫu (db/seed) để có sẵn tài khoản đăng nhập ngay.
+# Bật bằng SPRING_PROFILES_ACTIVE=dev. KHÔNG dùng trên production (seed có mật khẩu công khai).
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed
