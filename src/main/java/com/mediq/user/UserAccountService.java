@@ -43,14 +43,21 @@ public interface UserAccountService {
 	/** Updates the account password hash and optionally clears any active brute-force lockout (NFR-04.1). */
 	void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures);
 
+	/** Persists the encrypted TOTP secret and activates 2FA on the account (UC-AUTH-007.1). */
+	void enableTwoFactor(UUID accountId, String encryptedTotpSecret);
+
+	/** Deactivates 2FA and clears the stored TOTP secret (UC-AUTH-007.1). */
+	void disableTwoFactor(UUID accountId);
+
 	record AccountAuthView(UUID id, String email, String username, String displayName, Role role,
 			AccountStatus status, boolean emailVerified, Instant suspendedUntil, Instant tokenValidAfter) {
 	}
 
 	/** Credential and lockout projection restricted to authentication workflows. */
-	record AccountCredentialView(UUID id, String email, String displayName, Role role, AccountStatus status,
-			boolean emailVerified, boolean twoFactorEnabled, String passwordHash, short failedLoginCount,
-			Instant lockedUntil, Instant suspendedUntil, Instant tokenValidAfter) {
+	record AccountCredentialView(UUID id, String email, String username, String displayName, Role role,
+			AccountStatus status, boolean emailVerified, boolean twoFactorEnabled, String totpSecret,
+			String passwordHash, short failedLoginCount, Instant lockedUntil, Instant suspendedUntil,
+			Instant tokenValidAfter) {
 	}
 
 }

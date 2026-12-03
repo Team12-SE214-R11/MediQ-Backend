@@ -122,4 +122,20 @@ class UserAccountServiceImplTest {
 		assertThat(account.getLockedUntil()).isNull();
 	}
 
+	@Test
+	void enableAndDisableTwoFactorUpdateFlagAndSecretState() {
+		UserAccountServiceImpl service = new UserAccountServiceImpl(accountRepository, Clock.fixed(NOW, ZoneOffset.UTC));
+		UUID id = UUID.randomUUID();
+		Account account = Account.createNormalUser("u@example.test", "user1", "User", "hash", NOW.minusSeconds(60));
+		when(accountRepository.findByIdAndDeletedAtIsNull(id)).thenReturn(Optional.of(account));
+
+		service.enableTwoFactor(id, "v1:encrypted-secret");
+		assertThat(account.isTwoFactorEnabled()).isTrue();
+		assertThat(account.getTotpSecret()).isEqualTo("v1:encrypted-secret");
+
+		service.disableTwoFactor(id);
+		assertThat(account.isTwoFactorEnabled()).isFalse();
+		assertThat(account.getTotpSecret()).isNull();
+	}
+
 }

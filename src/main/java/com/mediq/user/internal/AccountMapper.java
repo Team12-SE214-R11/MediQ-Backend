@@ -17,10 +17,11 @@ final class AccountMapper {
 	}
 
 	static AccountCredentialView toCredentialView(Account account) {
-		return new AccountCredentialView(account.getId(), account.getEmail(), account.getDisplayName(),
-				account.getRole(), account.getStatus(), account.isEmailVerified(), account.isTwoFactorEnabled(),
-				account.getPasswordHash(), account.getFailedLoginCount(), account.getLockedUntil(),
-				account.getSuspendedUntil(), account.getTokenValidAfter());
+		return new AccountCredentialView(account.getId(), account.getEmail(), account.getUsername(),
+				account.getDisplayName(), account.getRole(), account.getStatus(), account.isEmailVerified(),
+				account.isTwoFactorEnabled(), account.getTotpSecret(), account.getPasswordHash(),
+				account.getFailedLoginCount(), account.getLockedUntil(), account.getSuspendedUntil(),
+				account.getTokenValidAfter());
 	}
 
 }

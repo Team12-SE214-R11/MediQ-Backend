@@ -148,6 +148,20 @@ public class Account {
 		}
 	}
 
+	/** Enables TOTP 2FA using an application-layer encrypted Base32 secret (UC-AUTH-007.1). */
+	public void enableTwoFactor(String encryptedTotpSecret, Instant now) {
+		this.totpSecret = encryptedTotpSecret;
+		this.twoFactorEnabled = true;
+		this.updatedAt = now;
+	}
+
+	/** Disables TOTP 2FA and wipes the stored secret (UC-AUTH-007.1). */
+	public void disableTwoFactor(Instant now) {
+		this.twoFactorEnabled = false;
+		this.totpSecret = null;
+		this.updatedAt = now;
+	}
+
 	public UUID getId() {
 		return id;
 	}

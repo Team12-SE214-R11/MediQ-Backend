@@ -127,6 +127,24 @@ public class UserAccountServiceImpl implements UserAccountService {
 		accountRepository.save(account);
 	}
 
+	@Override
+	@Transactional
+	public void enableTwoFactor(UUID accountId, String encryptedTotpSecret) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.enableTwoFactor(encryptedTotpSecret, clock.instant());
+		accountRepository.save(account);
+	}
+
+	@Override
+	@Transactional
+	public void disableTwoFactor(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.disableTwoFactor(clock.instant());
+		accountRepository.save(account);
+	}
+
 	private static AccountConflictException.ConflictField identifyUniqueConflict(DataIntegrityViolationException ex) {
 		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
 			if (cause instanceof ConstraintViolationException cve && cve.getConstraintName() != null) {
