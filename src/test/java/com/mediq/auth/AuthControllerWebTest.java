@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.auth.AuthService.ClientMetadata;
@@ -47,6 +48,7 @@ import com.mediq.auth.dto.VerifyTwoFactorRequest;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.MessageResponse;
+import com.mediq.security.AccountRevocationLookup;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.RefreshCookieFactory;
 import com.mediq.security.Role;
@@ -54,6 +56,7 @@ import com.mediq.security.SecurityConfig;
 import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.AccountStatus;
 import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -77,6 +80,15 @@ class AuthControllerWebTest {
 
 	@MockitoBean
 	private TokenRevocationStore tokenRevocationStore;
+
+	@MockitoBean
+	private AccountRevocationLookup accountRevocationLookup;
+
+	@BeforeEach
+	void stubActiveAccountLookup() {
+		when(accountRevocationLookup.findAuthState(any()))
+			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(true, null)));
+	}
 
 	@Test
 	void registerReturns201NoStoreAndTrimsInputs() throws Exception {

@@ -94,10 +94,10 @@ public class SecurityConfig {
 
 	@Bean
 	JwtBlacklistFilter jwtBlacklistFilter(TokenRevocationStore revocationStore,
-			ObjectProvider<AccountRevocationLookup> accountLookupProvider,
+			AccountRevocationLookup accountRevocationLookup,
 			ObjectProvider<ErrorResponseWriter> writerProvider, JsonMapper jsonMapper) {
 		ErrorResponseWriter writer = writerProvider.getIfAvailable(() -> new ErrorResponseWriter(jsonMapper));
-		return new JwtBlacklistFilter(revocationStore, accountLookupProvider.getIfAvailable(), writer);
+		return new JwtBlacklistFilter(revocationStore, accountRevocationLookup, writer);
 	}
 
 	@Bean
