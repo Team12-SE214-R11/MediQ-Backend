@@ -8,6 +8,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +21,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,11 +29,23 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Verifies SecurityFilterChain public routes, RBAC enforcement, CORS and RFC-7807 security error responses. */
 @WebMvcTest(controllers = SecurityConfigWebTest.ProbeController.class)
-@Import({ SecurityConfig.class, SecurityConfigWebTest.ProbeController.class })
+@Import({ SecurityConfig.class, JwtTokenProvider.class, SecurityConfigWebTest.ProbeController.class })
 class SecurityConfigWebTest {
 
 	@Autowired
 	private MockMvc mvc;
+
+	@Autowired
+	private JwtTokenProvider jwtTokenProvider;
+
+	@Autowired
+	private JwtEncoder jwtEncoder;
+
+	@Autowired
+	private SecurityProperties securityProperties;
+
+	@Autowired
+	private Clock clock;
 
 	@Test
 	void publicAuthAndImageRoutesDoNotRequireToken() throws Exception {
@@ -37,7 +56,7 @@ class SecurityConfigWebTest {
 
 	@Test
 	void authenticatedAuthAndBusinessRoutesRejectAnonymousWithUnauthenticatedEnvelope() throws Exception {
-		mvc.perform(post("/api/v1/auth/logout"))
+		mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.ORIGIN, "http://localhost:5173"))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.status").value(401))
 			.andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
@@ -46,6 +65,46 @@ class SecurityConfigWebTest {
 		mvc.perform(get("/api/v1/probe/protected"))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+	}
+
+	@Test
+	void cookieEndpointsRejectMissingOriginBeforeReachingController() throws Exception {
+		String token = jwtTokenProvider.issueAccessToken(UUID.randomUUID(), Role.NORMAL_USER, "ACTIVE").token();
+
+		mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+			.header(HttpHeaders.ORIGIN, "http://localhost:5173")).andExpect(status().isOk());
+	}
+
+	@Test
+	void realBearerJwtAuthenticatesRoleClaimsAndRejectsExpiredOrInvalidTokens() throws Exception {
+		String doctorToken = jwtTokenProvider.issueAccessToken(UUID.randomUUID(), Role.VERIFIED_DOCTOR, "ACTIVE")
+			.token();
+
+		mvc.perform(get("/api/v1/probe/doctor-only").header(HttpHeaders.AUTHORIZATION, "Bearer " + doctorToken))
+			.andExpect(status().isOk());
+
+		mvc.perform(get("/api/v1/probe/admin-only").header(HttpHeaders.AUTHORIZATION, "Bearer " + doctorToken))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
+
+		mvc.perform(get("/api/v1/probe/protected").header(HttpHeaders.AUTHORIZATION, "Bearer invalid.jwt.token"))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+
+		Instant now = clock.instant();
+		JwtTokenProvider pastIssuer = new JwtTokenProvider(jwtEncoder,
+				new JwtConfig().jwtDecoder(new JwtConfig().jwtSigningKey(securityProperties),
+						Clock.fixed(now, ZoneOffset.UTC)),
+				securityProperties, Clock.fixed(now.minus(Duration.ofMinutes(16)), ZoneOffset.UTC));
+		String expiredToken = pastIssuer.issueAccessToken(UUID.randomUUID(), Role.NORMAL_USER, "ACTIVE").token();
+
+		mvc.perform(get("/api/v1/probe/protected").header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredToken))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
 	}
 
 	@Test

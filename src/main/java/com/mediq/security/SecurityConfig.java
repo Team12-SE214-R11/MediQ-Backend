@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
@@ -24,6 +25,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -37,6 +39,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @EnableWebSecurity
 @EnableMethodSecurity
 @EnableConfigurationProperties(SecurityProperties.class)
+@Import(JwtConfig.class)
 public class SecurityConfig {
 
 	private static final String AUTH_PREFIX = ApiWebConfig.API_PREFIX + "/auth";
@@ -76,6 +79,13 @@ public class SecurityConfig {
 	}
 
 	@Bean
+	OriginCheckFilter originCheckFilter(SecurityProperties properties, ObjectProvider<ErrorResponseWriter> writerProvider,
+			JsonMapper jsonMapper) {
+		ErrorResponseWriter writer = writerProvider.getIfAvailable(() -> new ErrorResponseWriter(jsonMapper));
+		return new OriginCheckFilter(properties, writer);
+	}
+
+	@Bean
 	CorsConfigurationSource corsConfigurationSource(SecurityProperties properties) {
 		CorsConfiguration config = new CorsConfiguration();
 		config.setAllowedOrigins(properties.cors().allowedOrigins());
@@ -92,7 +102,8 @@ public class SecurityConfig {
 
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, RestAuthenticationEntryPoint authenticationEntryPoint,
-			RestAccessDeniedHandler accessDeniedHandler, ObjectProvider<JwtDecoder> jwtDecoderProvider,
+			RestAccessDeniedHandler accessDeniedHandler, OriginCheckFilter originCheckFilter,
+			ObjectProvider<JwtDecoder> jwtDecoderProvider,
 			ObjectProvider<JwtAuthenticationConverter> jwtAuthConverterProvider) {
 		http.csrf(AbstractHttpConfigurer::disable)
 			.cors(Customizer.withDefaults())
@@ -108,7 +119,8 @@ public class SecurityConfig {
 				.requestMatchers(PUBLIC_DOCS_AND_HEALTH_ROUTES)
 				.permitAll()
 				.anyRequest()
-				.authenticated());
+				.authenticated())
+			.addFilterBefore(originCheckFilter, BearerTokenAuthenticationFilter.class);
 
 		JwtDecoder jwtDecoder = jwtDecoderProvider.getIfAvailable();
 		if (jwtDecoder != null) {
