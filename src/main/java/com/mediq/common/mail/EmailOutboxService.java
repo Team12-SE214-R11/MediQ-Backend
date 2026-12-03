@@ -67,7 +67,7 @@ public class EmailOutboxService {
 	@Transactional
 	public UUID enqueuePasswordResetEmail(UUID accountId, String toEmail, String displayName, String rawToken,
 			Instant expiresAt) {
-		String resetUrl = properties.publicUrl() + "/reset-password?token=" + urlEncode(rawToken);
+		String resetUrl = properties.publicUrl() + "/forgot-password?token=" + urlEncode(rawToken);
 		EmailOutbox saved = repository.save(EmailOutbox.pending(accountId, toEmail, MailTemplate.PASSWORD_RESET,
 				Map.of("displayName", displayName, "resetUrl", resetUrl, "token", rawToken), clock.instant(),
 				expiresAt));
