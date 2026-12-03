@@ -13,21 +13,29 @@ import com.mediq.auth.AuthErrorCode;
 import com.mediq.auth.AuthService;
 import com.mediq.auth.EmailVerificationToken;
 import com.mediq.auth.EmailVerificationTokenRepository;
+import com.mediq.auth.PasswordResetToken;
+import com.mediq.auth.PasswordResetTokenRepository;
 import com.mediq.auth.ResendVerificationRateLimiter;
+import com.mediq.auth.dto.ChangePasswordRequest;
+import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
+import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.VerifyEmailRequest;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
+import com.mediq.common.api.FieldErrorCode;
 import com.mediq.common.api.MessageResponse;
 import com.mediq.common.mail.EmailOutboxService;
+import com.mediq.security.Role;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.UserAccountService;
 import com.mediq.user.UserAccountService.AccountAuthView;
 import com.mediq.user.UserAccountService.AccountCredentialView;
+import com.mediq.user.UserErrorCode;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -37,9 +45,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthServiceImpl implements AuthService {
 
 	static final Duration VERIFICATION_TOKEN_TTL = Duration.ofHours(24);
+	static final Duration PASSWORD_RESET_TOKEN_TTL = Duration.ofMinutes(10);
 
 	private final UserAccountService userAccountService;
 	private final EmailVerificationTokenRepository verificationTokenRepository;
+	private final PasswordResetTokenRepository passwordResetTokenRepository;
 	private final RefreshSessionService refreshSessionService;
 	private final EmailOutboxService emailOutboxService;
 	private final ResendVerificationRateLimiter resendRateLimiter;
@@ -47,11 +57,13 @@ public class AuthServiceImpl implements AuthService {
 	private final Clock clock;
 
 	public AuthServiceImpl(UserAccountService userAccountService,
-			EmailVerificationTokenRepository verificationTokenRepository, RefreshSessionService refreshSessionService,
+			EmailVerificationTokenRepository verificationTokenRepository,
+			PasswordResetTokenRepository passwordResetTokenRepository, RefreshSessionService refreshSessionService,
 			EmailOutboxService emailOutboxService, ResendVerificationRateLimiter resendRateLimiter,
 			PasswordEncoder passwordEncoder, Clock clock) {
 		this.userAccountService = userAccountService;
 		this.verificationTokenRepository = verificationTokenRepository;
+		this.passwordResetTokenRepository = passwordResetTokenRepository;
 		this.refreshSessionService = refreshSessionService;
 		this.emailOutboxService = emailOutboxService;
 		this.resendRateLimiter = resendRateLimiter;
@@ -197,6 +209,85 @@ public class AuthServiceImpl implements AuthService {
 	@Override
 	public void logout(UUID accountId, String rawRefreshToken) {
 		refreshSessionService.logoutSession(accountId, rawRefreshToken);
+	}
+
+	@Override
+	@Transactional
+	public MessageResponse forgotPassword(ForgotPasswordRequest request) {
+		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
+		AccountCredentialView account = userAccountService.findCredentialsByEmail(normalizedEmail).orElse(null);
+		if (account == null || account.status() != AccountStatus.ACTIVE || !account.emailVerified()) {
+			// Anti-enumeration (UC-AUTH-006 A1): return generic 200 without revealing account existence or state.
+			return AuthMapper.toForgotPasswordAcceptedResponse();
+		}
+
+		passwordResetTokenRepository.deleteUnusedByAccountId(account.id());
+		Instant now = clock.instant();
+		Instant expiresAt = now.plus(PASSWORD_RESET_TOKEN_TTL);
+		String rawToken = TokenHashUtils.generateOneTimeToken();
+		passwordResetTokenRepository
+			.save(PasswordResetToken.issue(account.id(), TokenHashUtils.sha256Hex(rawToken), now, expiresAt));
+		emailOutboxService.enqueuePasswordResetEmail(account.id(), account.email(), account.displayName(), rawToken,
+				expiresAt);
+		return AuthMapper.toForgotPasswordAcceptedResponse();
+	}
+
+	@Override
+	@Transactional
+	public MessageResponse resetPassword(ResetPasswordRequest request) {
+		PasswordResetToken token = passwordResetTokenRepository.findByTokenHash(TokenHashUtils.sha256Hex(request.token()))
+			.orElseThrow(() -> new AppException(AuthErrorCode.RESET_TOKEN_INVALID));
+
+		if (token.getUsedAt() != null) {
+			throw new AppException(AuthErrorCode.RESET_TOKEN_INVALID);
+		}
+
+		Instant now = clock.instant();
+		if (!token.getExpiresAt().isAfter(now)) {
+			throw new AppException(AuthErrorCode.RESET_TOKEN_EXPIRED);
+		}
+
+		AccountCredentialView account = userAccountService.findCredentialsById(token.getAccountId()).orElse(null);
+		if (account == null || account.status() != AccountStatus.ACTIVE || !account.emailVerified()) {
+			throw new AppException(AuthErrorCode.RESET_TOKEN_INVALID);
+		}
+
+		if (passwordResetTokenRepository.markUsedIfUnused(token.getId(), now) != 1) {
+			throw new AppException(AuthErrorCode.RESET_TOKEN_INVALID);
+		}
+
+		userAccountService.updatePasswordHash(account.id(), passwordEncoder.encode(request.newPassword()), true);
+		refreshSessionService.revokeAllForAccount(account.id(), now);
+		return AuthMapper.toResetPasswordSuccessResponse();
+	}
+
+	@Override
+	@Transactional
+	public void changePassword(UUID accountId, String currentRefreshToken, ChangePasswordRequest request) {
+		if (currentRefreshToken == null || currentRefreshToken.isBlank()) {
+			throw new AppException(CommonErrorCode.UNAUTHENTICATED);
+		}
+		if (request.newPassword().equals(request.currentPassword())) {
+			throw AppException.validation("newPassword", FieldErrorCode.PASSWORD_UNCHANGED);
+		}
+
+		AccountCredentialView account = userAccountService.findCredentialsById(accountId).orElse(null);
+		if (account == null || account.status() != AccountStatus.ACTIVE || !account.emailVerified()) {
+			throw new AppException(CommonErrorCode.TOKEN_REVOKED);
+		}
+		if (account.role() == Role.ADMIN) {
+			throw new AppException(CommonErrorCode.FORBIDDEN);
+		}
+
+		UUID currentFamilyId = refreshSessionService.requireActiveSessionFamily(accountId, currentRefreshToken);
+		if (!passwordEncoder.matches(request.currentPassword(), account.passwordHash())) {
+			throw new AppException(UserErrorCode.INVALID_PASSWORD);
+		}
+
+		Instant now = clock.instant();
+		userAccountService.updatePasswordHash(accountId, passwordEncoder.encode(request.newPassword()), false);
+		// Preserve the active session family while forcing all other sessions to re-authenticate (SD-AUTH-06).
+		refreshSessionService.revokeOtherFamilies(accountId, currentFamilyId, now);
 	}
 
 	private void issueAndEnqueueVerification(AccountAuthView account) {

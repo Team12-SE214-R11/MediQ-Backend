@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -19,9 +20,12 @@ import java.util.UUID;
 
 import com.mediq.auth.AuthService.ClientMetadata;
 import com.mediq.auth.AuthService.SessionTokenPair;
+import com.mediq.auth.dto.ChangePasswordRequest;
+import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
+import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
@@ -184,6 +188,70 @@ class AuthControllerWebTest {
 			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
 
 		verify(authService).logout(accountId, "session-rt");
+	}
+
+	@Test
+	void forgotPasswordAndResetPasswordValidateAndReturnNoStoreMessages() throws Exception {
+		when(authService.forgotPassword(any())).thenReturn(new MessageResponse(
+				"Nếu email đã đăng ký và đủ điều kiện, liên kết đặt lại mật khẩu đã được gửi. Vui lòng kiểm tra hộp thư."));
+
+		mvc.perform(post("/api/v1/auth/forgot-password").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "email": "  duy@example.com  " }
+				"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(jsonPath("$.message").isNotEmpty());
+		verify(authService).forgotPassword(new ForgotPasswordRequest("duy@example.com"));
+
+		mvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "token": "valid-token", "newPassword": "weak" }
+				"""))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors[?(@.field=='newPassword')].code", hasItem("PASSWORD_POLICY_VIOLATION")));
+
+		when(authService.resetPassword(any())).thenReturn(
+				new MessageResponse("Đã đặt lại mật khẩu. Vui lòng đăng nhập bằng mật khẩu mới."));
+		mvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "token": "  reset-token  ", "newPassword": "MediQ2026!New" }
+				"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+		verify(authService).resetPassword(new ResetPasswordRequest("reset-token", "MediQ2026!New"));
+	}
+
+	@Test
+	void changePasswordRequiresOriginRejectsAdminAndPreservesCurrentCookie() throws Exception {
+		UUID adminId = UUID.randomUUID();
+		mvc.perform(put("/api/v1/auth/password").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "currentPassword": "MediQ2026!", "newPassword": "MediQ2026!New" }
+				"""))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		mvc.perform(put("/api/v1/auth/password").header(HttpHeaders.ORIGIN, "http://localhost:5173")
+			.with(accessJwt(adminId, "ADMIN"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "currentPassword": "MediQ2026!", "newPassword": "MediQ2026!New" }
+					"""))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		verifyNoInteractions(authService);
+
+		UUID userId = UUID.randomUUID();
+		mvc.perform(put("/api/v1/auth/password").header(HttpHeaders.ORIGIN, "http://localhost:5173")
+			.cookie(new Cookie("refreshToken", "current-rt"))
+			.with(accessJwt(userId, "NORMAL_USER"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "currentPassword": "MediQ2026!", "newPassword": "MediQ2026!New" }
+					"""))
+			.andExpect(status().isNoContent())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+
+		verify(authService).changePassword(userId, "current-rt",
+				new ChangePasswordRequest("MediQ2026!", "MediQ2026!New"));
 	}
 
 	private static JwtRequestPostProcessor accessJwt(UUID accountId, String role) {

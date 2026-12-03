@@ -2,10 +2,13 @@ package com.mediq.auth;
 
 import java.util.UUID;
 
+import com.mediq.auth.dto.ChangePasswordRequest;
+import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
+import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
 import com.mediq.common.api.MessageResponse;
@@ -24,6 +27,12 @@ public interface AuthService {
 	SessionTokenPair refresh(String rawRefreshToken, ClientMetadata metadata);
 
 	void logout(UUID accountId, String rawRefreshToken);
+
+	MessageResponse forgotPassword(ForgotPasswordRequest request);
+
+	MessageResponse resetPassword(ResetPasswordRequest request);
+
+	void changePassword(UUID accountId, String currentRefreshToken, ChangePasswordRequest request);
 
 	/** Pairs the public session JSON payload with the raw Refresh Token placed in the HttpOnly cookie. */
 	record SessionTokenPair(SessionResponse response, String refreshToken) {

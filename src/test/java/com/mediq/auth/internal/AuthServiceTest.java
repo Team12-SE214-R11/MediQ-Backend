@@ -23,15 +23,21 @@ import com.mediq.auth.AuthService.ClientMetadata;
 import com.mediq.auth.AuthService.SessionTokenPair;
 import com.mediq.auth.EmailVerificationToken;
 import com.mediq.auth.EmailVerificationTokenRepository;
+import com.mediq.auth.PasswordResetToken;
+import com.mediq.auth.PasswordResetTokenRepository;
 import com.mediq.auth.ResendVerificationRateLimiter;
+import com.mediq.auth.dto.ChangePasswordRequest;
+import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
+import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
+import com.mediq.common.api.FieldErrorCode;
 import com.mediq.common.api.MessageResponse;
 import com.mediq.common.mail.EmailOutboxService;
 import com.mediq.security.Role;
@@ -40,6 +46,7 @@ import com.mediq.user.AccountStatus;
 import com.mediq.user.UserAccountService;
 import com.mediq.user.UserAccountService.AccountAuthView;
 import com.mediq.user.UserAccountService.AccountCredentialView;
+import com.mediq.user.UserErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -62,6 +69,9 @@ class AuthServiceTest {
 	private EmailVerificationTokenRepository verificationTokenRepository;
 
 	@Mock
+	private PasswordResetTokenRepository passwordResetTokenRepository;
+
+	@Mock
 	private RefreshSessionService refreshSessionService;
 
 	@Mock
@@ -77,8 +87,9 @@ class AuthServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		authService = new AuthServiceImpl(userAccountService, verificationTokenRepository, refreshSessionService,
-				emailOutboxService, resendRateLimiter, passwordEncoder, Clock.fixed(NOW, ZoneOffset.UTC));
+		authService = new AuthServiceImpl(userAccountService, verificationTokenRepository, passwordResetTokenRepository,
+				refreshSessionService, emailOutboxService, resendRateLimiter, passwordEncoder,
+				Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	@Test
@@ -326,6 +337,110 @@ class AuthServiceTest {
 
 		authService.logout(accountId, "refresh-jwt");
 		verify(refreshSessionService).logoutSession(accountId, "refresh-jwt");
+	}
+
+	@Test
+	void forgotPasswordSuppressesIneligibleAccountsAndIssues10MinuteTokenForVerifiedActiveUser() {
+		when(userAccountService.findCredentialsByEmail("missing@example.test")).thenReturn(Optional.empty());
+		assertThat(authService.forgotPassword(new ForgotPasswordRequest("Missing@Example.TEST")).message())
+			.isEqualTo(AuthMapper.FORGOT_PASSWORD_ACCEPTED_MESSAGE);
+		verifyNoInteractions(passwordResetTokenRepository, emailOutboxService);
+
+		UUID accountId = UUID.randomUUID();
+		AccountCredentialView suspended = new AccountCredentialView(accountId, "sus@example.test", "Suspended",
+				Role.NORMAL_USER, AccountStatus.SUSPENDED, true, false, "hash", (short) 0, null, NOW.plusSeconds(60),
+				null);
+		when(userAccountService.findCredentialsByEmail("sus@example.test")).thenReturn(Optional.of(suspended));
+		assertThat(authService.forgotPassword(new ForgotPasswordRequest("sus@example.test")).message())
+			.isEqualTo(AuthMapper.FORGOT_PASSWORD_ACCEPTED_MESSAGE);
+		verifyNoInteractions(passwordResetTokenRepository, emailOutboxService);
+
+		AccountCredentialView active = new AccountCredentialView(accountId, "duy@example.test", "Duy",
+				Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, "hash", (short) 0, null, null, null);
+		when(userAccountService.findCredentialsByEmail("duy@example.test")).thenReturn(Optional.of(active));
+		MessageResponse accepted = authService.forgotPassword(new ForgotPasswordRequest("Duy@Example.TEST"));
+		assertThat(accepted.message()).isEqualTo(AuthMapper.FORGOT_PASSWORD_ACCEPTED_MESSAGE);
+
+		verify(passwordResetTokenRepository).deleteUnusedByAccountId(accountId);
+		verify(passwordResetTokenRepository).save(any(PasswordResetToken.class));
+		verify(emailOutboxService).enqueuePasswordResetEmail(eq(accountId), eq("duy@example.test"), eq("Duy"),
+				anyString(), eq(NOW.plus(Duration.ofMinutes(10))));
+	}
+
+	@Test
+	void resetPasswordValidatesTokenExpiryAndStateThenUpdatesHashClearsLockoutAndRevokesSessions() {
+		UUID accountId = UUID.randomUUID();
+		UUID tokenId = UUID.randomUUID();
+		String rawToken = "reset-token-raw";
+		String tokenHash = TokenHashUtils.sha256Hex(rawToken);
+
+		PasswordResetToken expired = PasswordResetToken.issue(accountId, tokenHash, NOW.minusSeconds(700),
+				NOW.minusSeconds(1));
+		ReflectionTestUtils.setField(expired, "id", tokenId);
+		when(passwordResetTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(expired));
+		assertThatThrownBy(() -> authService.resetPassword(new ResetPasswordRequest(rawToken, "MediQ2026!New")))
+			.isInstanceOf(AppException.class)
+			.extracting("errorCode")
+			.isEqualTo(AuthErrorCode.RESET_TOKEN_EXPIRED);
+
+		PasswordResetToken valid = PasswordResetToken.issue(accountId, tokenHash, NOW.minusSeconds(60),
+				NOW.plusSeconds(540));
+		ReflectionTestUtils.setField(valid, "id", tokenId);
+		when(passwordResetTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(valid));
+		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(new AccountCredentialView(
+				accountId, "duy@example.test", "Duy", Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, "old-hash",
+				(short) 5, NOW.plusSeconds(600), null, null)));
+		when(passwordResetTokenRepository.markUsedIfUnused(tokenId, NOW)).thenReturn(1);
+		when(passwordEncoder.encode("MediQ2026!New")).thenReturn("new-hash");
+
+		MessageResponse response = authService.resetPassword(new ResetPasswordRequest(rawToken, "MediQ2026!New"));
+		assertThat(response.message()).isEqualTo(AuthMapper.RESET_PASSWORD_SUCCESS_MESSAGE);
+		verify(userAccountService).updatePasswordHash(accountId, "new-hash", true);
+		verify(refreshSessionService).revokeAllForAccount(accountId, NOW);
+	}
+
+	@Test
+	void changePasswordChecksCookieSamePasswordCurrentPasswordAndRevokesOnlyOtherFamilies() {
+		UUID accountId = UUID.randomUUID();
+		UUID currentFamilyId = UUID.randomUUID();
+
+		assertThatThrownBy(() -> authService.changePassword(accountId, "  ",
+				new ChangePasswordRequest("MediQ2026!", "MediQ2026!New")))
+			.isInstanceOf(AppException.class)
+			.extracting("errorCode")
+			.isEqualTo(CommonErrorCode.UNAUTHENTICATED);
+
+		assertThatThrownBy(() -> authService.changePassword(accountId, "rt",
+				new ChangePasswordRequest("MediQ2026!", "MediQ2026!")))
+			.isInstanceOf(AppException.class)
+			.satisfies(ex -> {
+				AppException appEx = (AppException) ex;
+				assertThat(appEx.getErrorCode()).isEqualTo(CommonErrorCode.VALIDATION_FAILED);
+				assertThat(appEx.getErrors()).singleElement().satisfies(item -> {
+					assertThat(item.field()).isEqualTo("newPassword");
+					assertThat(item.code()).isEqualTo(FieldErrorCode.PASSWORD_UNCHANGED);
+				});
+			});
+
+		AccountCredentialView doctor = new AccountCredentialView(accountId, "doc@mediq.health", "Dr A",
+				Role.VERIFIED_DOCTOR, AccountStatus.ACTIVE, true, false, "current-hash", (short) 0, null, null, null);
+		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(doctor));
+		when(refreshSessionService.requireActiveSessionFamily(accountId, "rt")).thenReturn(currentFamilyId);
+		when(passwordEncoder.matches("WrongPass!", "current-hash")).thenReturn(false);
+
+		assertThatThrownBy(() -> authService.changePassword(accountId, "rt",
+				new ChangePasswordRequest("WrongPass!", "MediQ2026!New")))
+			.isInstanceOf(AppException.class)
+			.extracting("errorCode")
+			.isEqualTo(UserErrorCode.INVALID_PASSWORD);
+		verify(userAccountService, never()).updatePasswordHash(any(), any(), eq(false));
+		verify(refreshSessionService, never()).revokeOtherFamilies(any(), any(), any());
+
+		when(passwordEncoder.matches("MediQ2026!", "current-hash")).thenReturn(true);
+		when(passwordEncoder.encode("MediQ2026!New")).thenReturn("new-hash");
+		authService.changePassword(accountId, "rt", new ChangePasswordRequest("MediQ2026!", "MediQ2026!New"));
+		verify(userAccountService).updatePasswordHash(accountId, "new-hash", false);
+		verify(refreshSessionService).revokeOtherFamilies(accountId, currentFamilyId, NOW);
 	}
 
 }

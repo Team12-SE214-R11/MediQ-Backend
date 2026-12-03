@@ -4,14 +4,21 @@ import java.util.UUID;
 
 import com.mediq.auth.AuthService.ClientMetadata;
 import com.mediq.auth.AuthService.SessionTokenPair;
+import com.mediq.auth.dto.ChangePasswordRequest;
+import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
+import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
+import com.mediq.common.api.AppException;
+import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.MessageResponse;
+import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.RefreshCookieFactory;
+import com.mediq.security.Role;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
@@ -23,6 +30,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -81,6 +89,28 @@ public class AuthController {
 			.cacheControl(NO_STORE)
 			.header(HttpHeaders.SET_COOKIE, refreshCookieFactory.clear().toString())
 			.build();
+	}
+
+	@PostMapping("/forgot-password")
+	public ResponseEntity<MessageResponse> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+		return ResponseEntity.ok().cacheControl(NO_STORE).body(authService.forgotPassword(request));
+	}
+
+	@PostMapping("/reset-password")
+	public ResponseEntity<MessageResponse> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+		return ResponseEntity.ok().cacheControl(NO_STORE).body(authService.resetPassword(request));
+	}
+
+	@PutMapping("/password")
+	public ResponseEntity<Void> changePassword(@AuthenticationPrincipal Jwt jwt,
+			@CookieValue(name = RefreshCookieFactory.COOKIE_NAME, required = false) String refreshToken,
+			@Valid @RequestBody ChangePasswordRequest request) {
+		// Password change is restricted to NORMAL_USER and VERIFIED_DOCTOR (UC-AUTH-012 E3, API-AUTH-17).
+		if (Role.ADMIN.name().equals(jwt.getClaimAsString(JwtTokenProvider.CLAIM_ROLE))) {
+			throw new AppException(CommonErrorCode.FORBIDDEN);
+		}
+		authService.changePassword(UUID.fromString(jwt.getSubject()), refreshToken, request);
+		return ResponseEntity.noContent().cacheControl(NO_STORE).build();
 	}
 
 	private ResponseEntity<SessionResponse> sessionResponse(SessionTokenPair session) {
