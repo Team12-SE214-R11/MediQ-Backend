@@ -54,22 +54,26 @@ public class AuthController {
 		this.refreshCookieFactory = refreshCookieFactory;
 	}
 
+	/** Registers a new patient/user account and triggers verification email delivery (API-AUTH-01, UC-AUTH-001). */
 	@PostMapping("/register")
 	public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request) {
 		return ResponseEntity.status(HttpStatus.CREATED).cacheControl(NO_STORE).body(authService.register(request));
 	}
 
+	/** Confirms email ownership using a 24-hour single-use verification token (API-AUTH-02, UC-AUTH-002.1). */
 	@PostMapping("/verify-email")
 	public ResponseEntity<MessageResponse> verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
 		return ResponseEntity.ok().cacheControl(NO_STORE).body(authService.verifyEmail(request));
 	}
 
+	/** Re-issues an email verification link with anti-enumeration and rate limiting (API-AUTH-03, UC-AUTH-002.2). */
 	@PostMapping("/resend-verification")
 	public ResponseEntity<MessageResponse> resendVerification(
 			@Valid @RequestBody ResendVerificationRequest request) {
 		return ResponseEntity.ok().cacheControl(NO_STORE).body(authService.resendVerification(request));
 	}
 
+	/** Authenticates email/password and returns either a full session cookie or a 2FA challenge (API-AUTH-04, UC-AUTH-003). */
 	@PostMapping("/login")
 	public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
 		LoginOutcome outcome = authService.login(request, clientMetadata(httpRequest));
@@ -80,12 +84,14 @@ public class AuthController {
 		};
 	}
 
+	/** Completes a pending 2FA sign-in using the 5-minute challenge token and 6-digit TOTP code (API-AUTH-10, UC-AUTH-007.2). */
 	@PostMapping("/2fa/verify")
 	public ResponseEntity<SessionResponse> verifyTwoFactor(@Valid @RequestBody VerifyTwoFactorRequest request,
 			HttpServletRequest httpRequest) {
 		return sessionResponse(authService.verifyTwoFactor(request, clientMetadata(httpRequest)));
 	}
 
+	/** Initiates TOTP setup or toggles 2FA on the authenticated account (API-AUTH-09, UC-AUTH-007.1). */
 	@PutMapping("/2fa")
 	public ResponseEntity<TwoFactorResponse> manageTwoFactor(@AuthenticationPrincipal Jwt jwt,
 			@Valid @RequestBody TwoFactorRequest request) {
@@ -94,6 +100,7 @@ public class AuthController {
 			.body(authService.manageTwoFactor(UUID.fromString(jwt.getSubject()), request));
 	}
 
+	/** Rotates the HttpOnly Refresh Token cookie and returns a fresh Access Token (API-AUTH-06, UC-AUTH-005). */
 	@PostMapping("/refresh")
 	public ResponseEntity<SessionResponse> refresh(
 			@CookieValue(name = RefreshCookieFactory.COOKIE_NAME, required = false) String refreshToken,
@@ -102,6 +109,7 @@ public class AuthController {
 		return sessionResponse(session);
 	}
 
+	/** Revokes the current session's Refresh Token and clears the {@code refreshToken} cookie (API-AUTH-05, UC-AUTH-004). */
 	@PostMapping("/logout")
 	public ResponseEntity<Void> logout(@AuthenticationPrincipal Jwt jwt,
 			@CookieValue(name = RefreshCookieFactory.COOKIE_NAME, required = false) String refreshToken) {
@@ -112,16 +120,19 @@ public class AuthController {
 			.build();
 	}
 
+	/** Sends a 10-minute password recovery email for eligible active accounts without leaking existence (API-AUTH-07, UC-AUTH-006). */
 	@PostMapping("/forgot-password")
 	public ResponseEntity<MessageResponse> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
 		return ResponseEntity.ok().cacheControl(NO_STORE).body(authService.forgotPassword(request));
 	}
 
+	/** Resets the password via email token, clears login lockout, and revokes all Refresh Tokens (API-AUTH-08, UC-AUTH-006). */
 	@PostMapping("/reset-password")
 	public ResponseEntity<MessageResponse> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
 		return ResponseEntity.ok().cacheControl(NO_STORE).body(authService.resetPassword(request));
 	}
 
+	/** Changes password while signed in and revokes other session families without logging out the caller (API-AUTH-17, UC-AUTH-012). */
 	@PutMapping("/password")
 	public ResponseEntity<Void> changePassword(@AuthenticationPrincipal Jwt jwt,
 			@CookieValue(name = RefreshCookieFactory.COOKIE_NAME, required = false) String refreshToken,
@@ -134,6 +145,7 @@ public class AuthController {
 		return ResponseEntity.noContent().cacheControl(NO_STORE).build();
 	}
 
+	/** Builds a 200 {@link SessionResponse} carrying the Refresh Token exclusively in an HttpOnly cookie. */
 	private ResponseEntity<SessionResponse> sessionResponse(SessionTokenPair session) {
 		return ResponseEntity.ok()
 			.cacheControl(NO_STORE)
@@ -141,6 +153,7 @@ public class AuthController {
 			.body(session.response());
 	}
 
+	/** Extracts client IP and User-Agent metadata stored only on persisted session rows. */
 	private static ClientMetadata clientMetadata(HttpServletRequest request) {
 		return new ClientMetadata(request.getRemoteAddr(), request.getHeader(HttpHeaders.USER_AGENT));
 	}

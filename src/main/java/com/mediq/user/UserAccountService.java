@@ -10,23 +10,32 @@ import com.mediq.security.Role;
  * Public service contract of the {@code user} module consumed by {@code auth} and higher-layer modules without
  * exposing {@link Account} entities or repositories across module boundaries.
  */
+/** Cross-module boundary exposing account lifecycle, credential, and lockout operations for {@code auth}. */
 public interface UserAccountService {
 
+	/** Checks whether an active (non-deleted) account already owns {@code normalizedEmail}. */
 	boolean existsActiveByEmail(String normalizedEmail);
 
+	/** Checks whether an active (non-deleted) account already owns {@code normalizedUsername}. */
 	boolean existsActiveByUsername(String normalizedUsername);
 
+	/** Creates and flushes a new unverified {@code NORMAL_USER} account, translating unique index conflicts. */
 	AccountAuthView registerNormalUser(String normalizedEmail, String normalizedUsername, String displayName,
 			String passwordHash);
 
+	/** Loads a non-deleted account summary by normalized email for registration/verification workflows. */
 	Optional<AccountAuthView> findActiveOrSuspendedByEmail(String normalizedEmail);
 
+	/** Loads a non-deleted account summary by ID for verification workflows. */
 	Optional<AccountAuthView> findActiveOrSuspendedById(UUID accountId);
 
+	/** Loads credential, lockout, and 2FA state by normalized email for sign-in and password recovery. */
 	Optional<AccountCredentialView> findCredentialsByEmail(String normalizedEmail);
 
+	/** Loads credential, lockout, and 2FA state by ID for authenticated auth workflows and challenge verification. */
 	Optional<AccountCredentialView> findCredentialsById(UUID accountId);
 
+	/** Marks the account's email address as verified after one-time token validation. */
 	void markEmailVerified(UUID accountId);
 
 	/**

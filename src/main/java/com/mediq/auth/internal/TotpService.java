@@ -33,12 +33,14 @@ class TotpService {
 	private static final int[] BASE32_LOOKUP = buildLookupTable();
 	private static final SecureRandom RANDOM = new SecureRandom();
 
+	/** Generates a cryptographically random 160-bit Base32 TOTP secret without padding. */
 	String generateSecret() {
 		byte[] bytes = new byte[SECRET_BYTES];
 		RANDOM.nextBytes(bytes);
 		return encodeBase32(bytes);
 	}
 
+	/** Formats a standard {@code otpauth://totp/...} URI for authenticator QR enrollment. */
 	String buildOtpAuthUri(String accountLabel, String base32Secret) {
 		String label = urlEncode(ISSUER + ":" + accountLabel);
 		String issuer = urlEncode(ISSUER);
@@ -46,6 +48,7 @@ class TotpService {
 				+ DIGITS + "&period=" + PERIOD_SECONDS;
 	}
 
+	/** Validates a 6-digit TOTP code across [-1, 0, +1] 30-second time steps in constant time. */
 	boolean verifyCode(String base32Secret, String submittedCode, Instant now) {
 		if (base32Secret == null || base32Secret.isBlank() || submittedCode == null || !submittedCode.matches("^[0-9]{6}$")) {
 			return false;

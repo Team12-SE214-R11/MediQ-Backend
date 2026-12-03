@@ -19,6 +19,7 @@ public class AccountRevocationLookupImpl implements AccountRevocationLookup {
 		this.accountRepository = accountRepository;
 	}
 
+	/** Reads live DB account status and {@code tokenValidAfter} cutoff for stateless token validation. */
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<AccountAuthState> findAuthState(UUID accountId) {

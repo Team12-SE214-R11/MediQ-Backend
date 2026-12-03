@@ -34,18 +34,21 @@ public class UserAccountServiceImpl implements UserAccountService {
 		this.clock = clock;
 	}
 
+	/** Checks active email uniqueness while ignoring soft-deleted accounts. */
 	@Override
 	@Transactional(readOnly = true)
 	public boolean existsActiveByEmail(String normalizedEmail) {
 		return accountRepository.existsByEmailAndDeletedAtIsNull(normalizedEmail);
 	}
 
+	/** Checks active username uniqueness while ignoring soft-deleted accounts. */
 	@Override
 	@Transactional(readOnly = true)
 	public boolean existsActiveByUsername(String normalizedUsername) {
 		return accountRepository.existsByUsernameAndDeletedAtIsNull(normalizedUsername);
 	}
 
+	/** Persists a new {@code NORMAL_USER} and maps concurrent unique index collisions to domain conflicts. */
 	@Override
 	@Transactional
 	public AccountAuthView registerNormalUser(String normalizedEmail, String normalizedUsername, String displayName,
@@ -65,30 +68,35 @@ public class UserAccountServiceImpl implements UserAccountService {
 		}
 	}
 
+	/** Finds an active or suspended account summary by normalized email. */
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<AccountAuthView> findActiveOrSuspendedByEmail(String normalizedEmail) {
 		return accountRepository.findByEmailAndDeletedAtIsNull(normalizedEmail).map(AccountMapper::toAuthView);
 	}
 
+	/** Finds an active or suspended account summary by account UUID. */
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<AccountAuthView> findActiveOrSuspendedById(UUID accountId) {
 		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toAuthView);
 	}
 
+	/** Loads full authentication credentials and lockout state by normalized email. */
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<AccountCredentialView> findCredentialsByEmail(String normalizedEmail) {
 		return accountRepository.findByEmailAndDeletedAtIsNull(normalizedEmail).map(AccountMapper::toCredentialView);
 	}
 
+	/** Loads full authentication credentials and lockout state by account UUID. */
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<AccountCredentialView> findCredentialsById(UUID accountId) {
 		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toCredentialView);
 	}
 
+	/** Marks the target account's email as verified. */
 	@Override
 	@Transactional
 	public void markEmailVerified(UUID accountId) {
@@ -98,6 +106,7 @@ public class UserAccountServiceImpl implements UserAccountService {
 		accountRepository.save(account);
 	}
 
+	/** Increments consecutive login failures in a dedicated transaction and locks sign-in at the 5th attempt. */
 	@Override
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public Optional<Instant> recordFailedLoginAttempt(UUID accountId) {
@@ -109,6 +118,7 @@ public class UserAccountServiceImpl implements UserAccountService {
 		return Optional.ofNullable(account.getLockedUntil());
 	}
 
+	/** Clears failed login counters and temporary lock timestamps once authentication succeeds. */
 	@Override
 	@Transactional
 	public void clearLoginFailures(UUID accountId) {
@@ -118,6 +128,7 @@ public class UserAccountServiceImpl implements UserAccountService {
 		accountRepository.save(account);
 	}
 
+	/** Updates the account password hash and optionally clears any temporary login lockout. */
 	@Override
 	@Transactional
 	public void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures) {
@@ -127,6 +138,7 @@ public class UserAccountServiceImpl implements UserAccountService {
 		accountRepository.save(account);
 	}
 
+	/** Stores the encrypted Base32 TOTP secret and activates 2FA for the account. */
 	@Override
 	@Transactional
 	public void enableTwoFactor(UUID accountId, String encryptedTotpSecret) {
@@ -136,6 +148,7 @@ public class UserAccountServiceImpl implements UserAccountService {
 		accountRepository.save(account);
 	}
 
+	/** Disables 2FA and removes the encrypted TOTP secret from the account. */
 	@Override
 	@Transactional
 	public void disableTwoFactor(UUID accountId) {
@@ -145,6 +158,7 @@ public class UserAccountServiceImpl implements UserAccountService {
 		accountRepository.save(account);
 	}
 
+	/** Inspects the PostgreSQL constraint cause chain to distinguish email vs username unique conflicts. */
 	private static AccountConflictException.ConflictField identifyUniqueConflict(DataIntegrityViolationException ex) {
 		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
 			if (cause instanceof ConstraintViolationException cve && cve.getConstraintName() != null) {

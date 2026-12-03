@@ -20,26 +20,37 @@ import com.mediq.common.api.MessageResponse;
 /** Authentication, session management, and account verification operations (FR-01). */
 public interface AuthService {
 
+	/** Creates an unverified account and queues its 24-hour verification email (UC-AUTH-001). */
 	RegisterResponse register(RegisterRequest request);
 
+	/** Validates and consumes a verification token to mark the account email verified (UC-AUTH-002.1). */
 	MessageResponse verifyEmail(VerifyEmailRequest request);
 
+	/** Re-issues a verification token within rate limits without exposing missing emails (UC-AUTH-002.2). */
 	MessageResponse resendVerification(ResendVerificationRequest request);
 
+	/** Verifies email/password credentials and issues either session tokens or a 2FA challenge (UC-AUTH-003). */
 	LoginOutcome login(LoginRequest request, ClientMetadata metadata);
 
+	/** Rotates an active Refresh Token within its session family and revokes the family on reuse (UC-AUTH-005). */
 	SessionTokenPair refresh(String rawRefreshToken, ClientMetadata metadata);
 
+	/** Revokes the caller's current Refresh Token session after verifying account ownership (UC-AUTH-004). */
 	void logout(UUID accountId, String rawRefreshToken);
 
+	/** Queues a 10-minute password reset email for eligible accounts while returning a generic 200 (UC-AUTH-006). */
 	MessageResponse forgotPassword(ForgotPasswordRequest request);
 
+	/** Consumes a password reset token, updates the password hash, unlocks login, and revokes all sessions (UC-AUTH-006). */
 	MessageResponse resetPassword(ResetPasswordRequest request);
 
+	/** Updates the signed-in user's password and revokes all other session families (UC-AUTH-012). */
 	void changePassword(UUID accountId, String currentRefreshToken, ChangePasswordRequest request);
 
+	/** Executes {@code SETUP}, {@code ENABLE}, or {@code DISABLE} TOTP 2FA actions for the signed-in user (UC-AUTH-007.1). */
 	TwoFactorResponse manageTwoFactor(UUID accountId, TwoFactorRequest request);
 
+	/** Validates a 2FA login challenge and TOTP code to complete sign-in and issue tokens (UC-AUTH-007.2). */
 	SessionTokenPair verifyTwoFactor(VerifyTwoFactorRequest request, ClientMetadata metadata);
 
 	/** Discriminates a complete login session from a pending 2FA challenge step (API-AUTH-04). */

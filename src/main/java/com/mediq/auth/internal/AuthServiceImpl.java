@@ -88,6 +88,7 @@ public class AuthServiceImpl implements AuthService {
 		this.clock = clock;
 	}
 
+	/** Validates uniqueness, creates an unverified {@code NORMAL_USER}, and queues a verification email. */
 	@Override
 	@Transactional
 	public RegisterResponse register(RegisterRequest request) {
@@ -119,6 +120,7 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toRegisterResponse(account);
 	}
 
+	/** Consumes a 24-hour verification token and activates email verification on the target account. */
 	@Override
 	@Transactional
 	public MessageResponse verifyEmail(VerifyEmailRequest request) {
@@ -153,6 +155,7 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toVerifySuccessResponse();
 	}
 
+	/** Re-sends a verification email within per-account cooldown/hourly limits while hiding unknown emails. */
 	@Override
 	@Transactional
 	public MessageResponse resendVerification(ResendVerificationRequest request) {
@@ -182,6 +185,7 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toResendAcceptedResponse();
 	}
 
+	/** Verifies lockout state, password hash, and account eligibility; returns session tokens or a 2FA challenge. */
 	@Override
 	public LoginOutcome login(LoginRequest request, ClientMetadata metadata) {
 		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
@@ -222,16 +226,19 @@ public class AuthServiceImpl implements AuthService {
 		return new LoginOutcome.Authenticated(refreshSessionService.issueNewSession(account, metadata));
 	}
 
+	/** Rotates the caller's Refresh Token cookie via {@link RefreshSessionService}. */
 	@Override
 	public SessionTokenPair refresh(String rawRefreshToken, ClientMetadata metadata) {
 		return refreshSessionService.rotateSession(rawRefreshToken, metadata);
 	}
 
+	/** Revokes the active session's Refresh Token owned by {@code accountId}. */
 	@Override
 	public void logout(UUID accountId, String rawRefreshToken) {
 		refreshSessionService.logoutSession(accountId, rawRefreshToken);
 	}
 
+	/** Creates a single-use 10-minute password reset email for verified active accounts without leaking status. */
 	@Override
 	@Transactional
 	public MessageResponse forgotPassword(ForgotPasswordRequest request) {
@@ -253,6 +260,7 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toForgotPasswordAcceptedResponse();
 	}
 
+	/** Consumes a password reset token, updates the password hash, resets lockout, and revokes all sessions. */
 	@Override
 	@Transactional
 	public MessageResponse resetPassword(ResetPasswordRequest request) {
@@ -282,6 +290,7 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toResetPasswordSuccessResponse();
 	}
 
+	/** Verifies the current password and session cookie, updates password hash, and revokes other sessions. */
 	@Override
 	@Transactional
 	public void changePassword(UUID accountId, String currentRefreshToken, ChangePasswordRequest request) {
@@ -311,6 +320,7 @@ public class AuthServiceImpl implements AuthService {
 		refreshSessionService.revokeOtherFamilies(accountId, currentFamilyId, now);
 	}
 
+	/** Routes authenticated 2FA management requests ({@code SETUP}, {@code ENABLE}, {@code DISABLE}). */
 	@Override
 	@Transactional
 	public TwoFactorResponse manageTwoFactor(UUID accountId, TwoFactorRequest request) {
@@ -326,6 +336,7 @@ public class AuthServiceImpl implements AuthService {
 		};
 	}
 
+	/** Validates the pending 2FA challenge and TOTP code, cancelling the challenge at 5 failed attempts. */
 	@Override
 	public SessionTokenPair verifyTwoFactor(VerifyTwoFactorRequest request, ClientMetadata metadata) {
 		String challengeHash = TokenHashUtils.sha256Hex(request.challengeToken());
@@ -368,6 +379,7 @@ public class AuthServiceImpl implements AuthService {
 		return refreshSessionService.issueNewSession(account, metadata);
 	}
 
+	/** Generates and caches a temporary encrypted Base32 secret when 2FA is not yet active. */
 	private TwoFactorResponse setupTwoFactor(AccountCredentialView account) {
 		if (account.twoFactorEnabled()) {
 			// Never expose an already active TOTP secret via SETUP (API-AUTH-09).
@@ -380,6 +392,7 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toTwoFactorSetupResponse(base32Secret, otpauthUri);
 	}
 
+	/** Verifies password and a TOTP code against the pending setup secret before enabling 2FA. */
 	private TwoFactorResponse enableTwoFactor(AccountCredentialView account, TwoFactorRequest request) {
 		validatePasswordAndTotpFields(request);
 		verifyCurrentPasswordForTwoFactor(request.currentPassword(), account.passwordHash());
@@ -396,6 +409,7 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toTwoFactorEnabledResponse();
 	}
 
+	/** Disables 2FA for non-admin accounts after verifying current password and an active TOTP code. */
 	private TwoFactorResponse disableTwoFactor(AccountCredentialView account, TwoFactorRequest request) {
 		// ADMIN accounts must always enforce 2FA and cannot disable it (BR-02, UC-AUTH-007.1).
 		if (account.role() == Role.ADMIN) {
@@ -422,6 +436,7 @@ public class AuthServiceImpl implements AuthService {
 		}
 	}
 
+	/** Enforces conditional requiredness and 6-digit formatting on {@code ENABLE} and {@code DISABLE}. */
 	private static void validatePasswordAndTotpFields(TwoFactorRequest request) {
 		List<FieldErrorItem> errors = new ArrayList<>();
 		if (request.currentPassword() == null) {
@@ -447,6 +462,7 @@ public class AuthServiceImpl implements AuthService {
 		}
 	}
 
+	/** Issues a fresh 24-hour verification token hash and enqueues the outbox email. */
 	private void issueAndEnqueueVerification(AccountAuthView account) {
 		Instant now = clock.instant();
 		Instant expiresAt = now.plus(VERIFICATION_TOKEN_TTL);

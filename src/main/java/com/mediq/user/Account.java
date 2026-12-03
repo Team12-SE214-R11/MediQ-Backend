@@ -88,6 +88,7 @@ public class Account {
 	protected Account() {
 	}
 
+	/** Creates an unverified {@code NORMAL_USER} account with initial {@code ACTIVE} status (UC-AUTH-001). */
 	public static Account createNormalUser(String normalizedEmail, String normalizedUsername, String displayName,
 			String passwordHash, Instant now) {
 		Account account = new Account();
@@ -104,6 +105,7 @@ public class Account {
 		return account;
 	}
 
+	/** Marks the account email as verified after token consumption (UC-AUTH-002.1). */
 	public void markEmailVerified() {
 		this.emailVerified = true;
 	}

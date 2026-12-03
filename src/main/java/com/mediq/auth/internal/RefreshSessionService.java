@@ -43,6 +43,7 @@ class RefreshSessionService {
 		this.clock = clock;
 	}
 
+	/** Resets consecutive login failures and starts a new session family with Access and Refresh Tokens. */
 	@Transactional
 	SessionTokenPair issueNewSession(AccountCredentialView account, ClientMetadata metadata) {
 		userAccountService.clearLoginFailures(account.id());
@@ -50,6 +51,7 @@ class RefreshSessionService {
 		return issueTokenPair(account.id(), account.role(), account.status().name(), familyId, metadata);
 	}
 
+	/** Validates a Refresh Token cookie, revokes it, and issues a replacement in the same {@code familyId}. */
 	@Transactional
 	SessionTokenPair rotateSession(String rawRefreshToken, ClientMetadata metadata) {
 		if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
@@ -83,6 +85,7 @@ class RefreshSessionService {
 		return issueTokenPair(account.id(), account.role(), account.status().name(), stored.getFamilyId(), metadata);
 	}
 
+	/** Revokes only the single Refresh Token belonging to the caller's active session. */
 	@Transactional
 	void logoutSession(UUID accountId, String rawRefreshToken) {
 		RefreshToken stored = verifyOwnedRefreshToken(accountId, rawRefreshToken);
@@ -92,6 +95,7 @@ class RefreshSessionService {
 		}
 	}
 
+	/** Confirms the Refresh Token cookie is active and owned by {@code accountId}, returning its {@code familyId}. */
 	@Transactional(readOnly = true)
 	UUID requireActiveSessionFamily(UUID accountId, String rawRefreshToken) {
 		RefreshToken stored = verifyOwnedRefreshToken(accountId, rawRefreshToken);
@@ -101,16 +105,19 @@ class RefreshSessionService {
 		return stored.getFamilyId();
 	}
 
+	/** Revokes every active Refresh Token owned by {@code accountId} across all sessions. */
 	@Transactional
 	void revokeAllForAccount(UUID accountId, Instant now) {
 		refreshTokenRepository.revokeAllActiveByAccountId(accountId, now);
 	}
 
+	/** Revokes active Refresh Tokens in every session family except {@code currentFamilyId}. */
 	@Transactional
 	void revokeOtherFamilies(UUID accountId, UUID currentFamilyId, Instant now) {
 		refreshTokenRepository.revokeOtherFamiliesByAccountId(accountId, currentFamilyId, now);
 	}
 
+	/** Verifies JWT signature, expiry, account ownership, and DB existence for a Refresh Token cookie. */
 	private RefreshToken verifyOwnedRefreshToken(UUID accountId, String rawRefreshToken) {
 		if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
 			throw new AppException(CommonErrorCode.UNAUTHENTICATED);
@@ -131,6 +138,7 @@ class RefreshSessionService {
 		return stored;
 	}
 
+	/** Mints and persists a paired Access Token and hashed Refresh Token under {@code familyId}. */
 	private SessionTokenPair issueTokenPair(UUID accountId, Role role, String status, UUID familyId,
 			ClientMetadata metadata) {
 		IssuedAccessToken accessToken = jwtTokenProvider.issueAccessToken(accountId, role, status);
@@ -144,6 +152,7 @@ class RefreshSessionService {
 		return new SessionTokenPair(AuthMapper.toSessionResponse(accessToken), refreshToken.token());
 	}
 
+	/** Checks whether the account is deleted, suspended, unverified, or invalidated by cutoff timestamp. */
 	private static boolean isAccountIneligible(AccountCredentialView account, Instant refreshIssuedAt) {
 		if (account == null || account.status() != AccountStatus.ACTIVE || !account.emailVerified()) {
 			return true;

@@ -36,6 +36,7 @@ class TotpSecretCipher {
 		this.aesKey = deriveAesKey(properties.jwt().secret());
 	}
 
+	/** Encrypts a Base32 TOTP secret with AES-256-GCM and a fresh 12-byte random IV. */
 	String encrypt(String plainBase32Secret) {
 		try {
 			byte[] iv = new byte[IV_BYTES];
@@ -51,6 +52,7 @@ class TotpSecretCipher {
 		}
 	}
 
+	/** Decrypts a {@code v1:} AES-256-GCM TOTP secret back to its Base32 string. */
 	String decrypt(String storedValue) {
 		if (storedValue == null || !storedValue.startsWith(VERSION_PREFIX)) {
 			throw new IllegalStateException("Unsupported TOTP secret ciphertext format");

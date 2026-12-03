@@ -10,14 +10,19 @@ import java.util.UUID;
  */
 public interface TwoFactorStateStore {
 
+	/** Stores an encrypted temporary TOTP secret awaiting {@code ENABLE} confirmation for {@code accountId}. */
 	void savePendingSetupSecret(UUID accountId, String encryptedSecret, Duration ttl);
 
+	/** Retrieves the temporary encrypted TOTP setup secret if not yet expired or cleared. */
 	Optional<String> findPendingSetupSecret(UUID accountId);
 
+	/** Deletes the temporary setup secret after successful activation. */
 	void clearPendingSetupSecret(UUID accountId);
 
+	/** Persists a hashed 5-minute login challenge bound to {@code accountId} with failure count 0. */
 	void saveLoginChallenge(String challengeTokenHash, UUID accountId, Duration ttl);
 
+	/** Resolves the account UUID bound to an unexpired 2FA login challenge. */
 	Optional<UUID> findLoginChallengeAccountId(String challengeTokenHash);
 
 	/** Increments consecutive wrong TOTP attempts for this challenge and returns the updated count. */

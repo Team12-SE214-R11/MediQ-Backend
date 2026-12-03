@@ -27,48 +27,59 @@ final class AuthMapper {
 	private AuthMapper() {
 	}
 
+	/** Maps newly registered account state to the 201 response DTO. */
 	static RegisterResponse toRegisterResponse(AccountAuthView account) {
 		return new RegisterResponse(account.id(), account.role(), account.status(), account.emailVerified(),
 				REGISTER_SUCCESS_MESSAGE);
 	}
 
+	/** Builds the generic success message after email verification. */
 	static MessageResponse toVerifySuccessResponse() {
 		return new MessageResponse(VERIFY_SUCCESS_MESSAGE);
 	}
 
+	/** Builds the anti-enumeration response for verification email resends. */
 	static MessageResponse toResendAcceptedResponse() {
 		return new MessageResponse(RESEND_ACCEPTED_MESSAGE);
 	}
 
+	/** Builds the anti-enumeration response for forgot-password requests. */
 	static MessageResponse toForgotPasswordAcceptedResponse() {
 		return new MessageResponse(FORGOT_PASSWORD_ACCEPTED_MESSAGE);
 	}
 
+	/** Builds the confirmation response after resetting the account password. */
 	static MessageResponse toResetPasswordSuccessResponse() {
 		return new MessageResponse(RESET_PASSWORD_SUCCESS_MESSAGE);
 	}
 
+	/** Maps an issued Access Token to the public Bearer {@link SessionResponse}. */
 	static SessionResponse toSessionResponse(IssuedAccessToken accessToken) {
 		long expiresIn = Math.max(0L, Duration.between(accessToken.issuedAt(), accessToken.expiresAt()).toSeconds());
 		return new SessionResponse(accessToken.token(), BEARER_TOKEN_TYPE, expiresIn, accessToken.role());
 	}
 
+	/** Maps a 5-minute 2FA challenge token to {@link PendingTwoFactorResponse}. */
 	static PendingTwoFactorResponse toPendingTwoFactorResponse(String challengeToken, long expiresInSeconds) {
 		return new PendingTwoFactorResponse(true, challengeToken, expiresInSeconds);
 	}
 
+	/** Maps temporary Base32 secret and {@code otpauth} URI for {@code SETUP} when 2FA is disabled. */
 	static TwoFactorResponse toTwoFactorSetupResponse(String secret, String otpauthUri) {
 		return new TwoFactorResponse(TwoFactorAction.SETUP, false, secret, otpauthUri, null);
 	}
 
+	/** Maps status-only {@code SETUP} response when 2FA is already active. */
 	static TwoFactorResponse toTwoFactorAlreadyEnabledResponse() {
 		return new TwoFactorResponse(TwoFactorAction.SETUP, true, null, null, TWO_FACTOR_ALREADY_ENABLED_MESSAGE);
 	}
 
+	/** Builds confirmation response after enabling TOTP 2FA. */
 	static TwoFactorResponse toTwoFactorEnabledResponse() {
 		return new TwoFactorResponse(TwoFactorAction.ENABLE, true, null, null, TWO_FACTOR_ENABLED_MESSAGE);
 	}
 
+	/** Builds confirmation response after disabling TOTP 2FA. */
 	static TwoFactorResponse toTwoFactorDisabledResponse() {
 		return new TwoFactorResponse(TwoFactorAction.DISABLE, false, null, null, TWO_FACTOR_DISABLED_MESSAGE);
 	}

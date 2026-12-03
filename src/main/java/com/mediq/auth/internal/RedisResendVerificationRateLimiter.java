@@ -29,6 +29,7 @@ public class RedisResendVerificationRateLimiter implements ResendVerificationRat
 		this.clock = clock;
 	}
 
+	/** Enforces 60-second cooldown and max 5 verification resends per hour via a Redis sorted set. */
 	@Override
 	public OptionalLong checkAndRecord(UUID accountId) {
 		String key = KEY_PREFIX + accountId;

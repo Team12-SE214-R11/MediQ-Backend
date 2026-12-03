@@ -22,6 +22,7 @@ class RefreshFamilyRevoker {
 		this.refreshTokenRepository = refreshTokenRepository;
 	}
 
+	/** Revokes all non-revoked tokens sharing {@code familyId} inside a committed {@code REQUIRES_NEW} transaction. */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	void revokeFamily(UUID familyId, Instant revokedAt) {
 		refreshTokenRepository.revokeAllActiveByFamilyId(familyId, revokedAt);

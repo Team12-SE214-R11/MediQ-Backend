@@ -18,12 +18,14 @@ public final class TokenHashUtils {
 	private TokenHashUtils() {
 	}
 
+	/** Generates a URL-safe random 256-bit token string (43 characters, unpadded). */
 	public static String generateOneTimeToken() {
 		byte[] bytes = new byte[TOKEN_BYTE_LENGTH];
 		SECURE_RANDOM.nextBytes(bytes);
 		return BASE64_URL.encodeToString(bytes);
 	}
 
+	/** Returns the lowercase 64-character SHA-256 hex digest matching database {@code CHAR(64)} columns. */
 	public static String sha256Hex(String rawToken) {
 		try {
 			MessageDigest digest = MessageDigest.getInstance("SHA-256");
