@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
@@ -71,6 +72,54 @@ class UserAccountServiceImplTest {
 		ReflectionTestUtils.setField(active, "status", AccountStatus.SUSPENDED);
 		Optional<AccountRevocationLookup.AccountAuthState> suspendedState = lookup.findAuthState(id);
 		assertThat(suspendedState).contains(new AccountRevocationLookup.AccountAuthState(false, cutoff));
+	}
+
+	@Test
+	void recordFailedLoginAttemptLocksAccountAtFifthConsecutiveFailureAndResetsAfterSuccessOrExpiry() {
+		UserAccountServiceImpl service = new UserAccountServiceImpl(accountRepository, Clock.fixed(NOW, ZoneOffset.UTC));
+		UUID id = UUID.randomUUID();
+		Account account = Account.createNormalUser("u@example.test", "user1", "User", "hash", NOW.minusSeconds(600));
+		when(accountRepository.findByIdAndDeletedAtIsNull(id)).thenReturn(Optional.of(account));
+
+		for (int i = 1; i <= 4; i++) {
+			Optional<Instant> lockedUntil = service.recordFailedLoginAttempt(id);
+			assertThat(lockedUntil).isEmpty();
+			assertThat(account.getFailedLoginCount()).isEqualTo((short) i);
+		}
+
+		Optional<Instant> fifthLock = service.recordFailedLoginAttempt(id);
+		assertThat(fifthLock).contains(NOW.plus(Duration.ofMinutes(15)));
+		assertThat(account.getFailedLoginCount()).isEqualTo((short) 5);
+		assertThat(account.isLoginLockedAt(NOW)).isTrue();
+
+		// Expired lock starts a fresh failure window rather than immediately relocking on first mistake.
+		ReflectionTestUtils.setField(account, "lockedUntil", NOW.minusSeconds(1));
+		Optional<Instant> afterExpiry = service.recordFailedLoginAttempt(id);
+		assertThat(afterExpiry).isEmpty();
+		assertThat(account.getFailedLoginCount()).isEqualTo((short) 1);
+
+		service.clearLoginFailures(id);
+		assertThat(account.getFailedLoginCount()).isZero();
+		assertThat(account.getLockedUntil()).isNull();
+	}
+
+	@Test
+	void updatePasswordHashReplacesHashAndOptionallyClearsLockoutState() {
+		UserAccountServiceImpl service = new UserAccountServiceImpl(accountRepository, Clock.fixed(NOW, ZoneOffset.UTC));
+		UUID id = UUID.randomUUID();
+		Account account = Account.createNormalUser("u@example.test", "user1", "User", "old-hash", NOW.minusSeconds(60));
+		ReflectionTestUtils.setField(account, "failedLoginCount", (short) 5);
+		ReflectionTestUtils.setField(account, "lockedUntil", NOW.plusSeconds(300));
+		when(accountRepository.findByIdAndDeletedAtIsNull(id)).thenReturn(Optional.of(account));
+
+		service.updatePasswordHash(id, "new-hash", false);
+		assertThat(account.getPasswordHash()).isEqualTo("new-hash");
+		assertThat(account.getFailedLoginCount()).isEqualTo((short) 5);
+
+		service.updatePasswordHash(id, "reset-hash", true);
+		assertThat(account.getPasswordHash()).isEqualTo("reset-hash");
+		assertThat(account.getFailedLoginCount()).isZero();
+		assertThat(account.getLockedUntil()).isNull();
 	}
 
 }

@@ -1,5 +1,6 @@
 package com.mediq.user;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -105,6 +106,46 @@ public class Account {
 
 	public void markEmailVerified() {
 		this.emailVerified = true;
+	}
+
+	/** Returns whether temporary brute-force sign-in lock is active at {@code now}. */
+	public boolean isLoginLockedAt(Instant now) {
+		return lockedUntil != null && lockedUntil.isAfter(now);
+	}
+
+	/**
+	 * Increments consecutive failed login attempts and activates temporary sign-in lock at {@code maxFailures}
+	 * (NFR-04.3). Expired previous lockouts start a fresh window so one mistake does not immediately re-lock.
+	 */
+	public void recordFailedLogin(Instant now, short maxFailures, Duration lockDuration) {
+		if (lockedUntil != null && !lockedUntil.isAfter(now)) {
+			failedLoginCount = 0;
+			lockedUntil = null;
+		}
+		failedLoginCount = (short) (failedLoginCount + 1);
+		if (failedLoginCount >= maxFailures) {
+			lockedUntil = now.plus(lockDuration);
+		}
+		updatedAt = now;
+	}
+
+	/** Clears consecutive failed login counters and temporary lock state after successful login or reset. */
+	public void resetLoginFailures(Instant now) {
+		if (failedLoginCount != 0 || lockedUntil != null) {
+			failedLoginCount = 0;
+			lockedUntil = null;
+			updatedAt = now;
+		}
+	}
+
+	/** Replaces the stored password hash and optionally resets temporary lockout state (UC-AUTH-006, UC-AUTH-012). */
+	public void updatePasswordHash(String passwordHash, Instant now, boolean clearLoginFailures) {
+		this.passwordHash = passwordHash;
+		this.updatedAt = now;
+		if (clearLoginFailures) {
+			this.failedLoginCount = 0;
+			this.lockedUntil = null;
+		}
 	}
 
 	public UUID getId() {

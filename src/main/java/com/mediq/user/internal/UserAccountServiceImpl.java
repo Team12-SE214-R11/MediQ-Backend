@@ -1,6 +1,8 @@
 package com.mediq.user.internal;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -12,10 +14,14 @@ import org.hibernate.exception.ConstraintViolationException;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class UserAccountServiceImpl implements UserAccountService {
+
+	static final short MAX_CONSECUTIVE_LOGIN_FAILURES = 5;
+	static final Duration LOGIN_LOCK_DURATION = Duration.ofMinutes(15);
 
 	private static final String EMAIL_UNIQUE_INDEX = "uq_accounts_email_active";
 	private static final String USERNAME_UNIQUE_INDEX = "uq_accounts_username_active";
@@ -72,11 +78,52 @@ public class UserAccountServiceImpl implements UserAccountService {
 	}
 
 	@Override
+	@Transactional(readOnly = true)
+	public Optional<AccountCredentialView> findCredentialsByEmail(String normalizedEmail) {
+		return accountRepository.findByEmailAndDeletedAtIsNull(normalizedEmail).map(AccountMapper::toCredentialView);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AccountCredentialView> findCredentialsById(UUID accountId) {
+		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toCredentialView);
+	}
+
+	@Override
 	@Transactional
 	public void markEmailVerified(UUID accountId) {
 		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
 			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
 		account.markEmailVerified();
+		accountRepository.save(account);
+	}
+
+	@Override
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public Optional<Instant> recordFailedLoginAttempt(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		Instant now = clock.instant();
+		account.recordFailedLogin(now, MAX_CONSECUTIVE_LOGIN_FAILURES, LOGIN_LOCK_DURATION);
+		accountRepository.save(account);
+		return Optional.ofNullable(account.getLockedUntil());
+	}
+
+	@Override
+	@Transactional
+	public void clearLoginFailures(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.resetLoginFailures(clock.instant());
+		accountRepository.save(account);
+	}
+
+	@Override
+	@Transactional
+	public void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.updatePasswordHash(newPasswordHash, clock.instant(), clearLoginFailures);
 		accountRepository.save(account);
 	}
 

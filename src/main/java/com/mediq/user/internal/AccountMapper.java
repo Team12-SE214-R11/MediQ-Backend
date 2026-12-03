@@ -2,6 +2,7 @@ package com.mediq.user.internal;
 
 import com.mediq.user.Account;
 import com.mediq.user.UserAccountService.AccountAuthView;
+import com.mediq.user.UserAccountService.AccountCredentialView;
 
 /** Maps {@link Account} entities to {@code user} service/API DTO views. */
 final class AccountMapper {
@@ -12,6 +13,13 @@ final class AccountMapper {
 	static AccountAuthView toAuthView(Account account) {
 		return new AccountAuthView(account.getId(), account.getEmail(), account.getUsername(),
 				account.getDisplayName(), account.getRole(), account.getStatus(), account.isEmailVerified(),
+				account.getSuspendedUntil(), account.getTokenValidAfter());
+	}
+
+	static AccountCredentialView toCredentialView(Account account) {
+		return new AccountCredentialView(account.getId(), account.getEmail(), account.getDisplayName(),
+				account.getRole(), account.getStatus(), account.isEmailVerified(), account.isTwoFactorEnabled(),
+				account.getPasswordHash(), account.getFailedLoginCount(), account.getLockedUntil(),
 				account.getSuspendedUntil(), account.getTokenValidAfter());
 	}
 
