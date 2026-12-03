@@ -90,10 +90,11 @@ Trimming applies to HTTP input only; the application's `JsonMapper` bean does no
 | Read, update, action with a result | 200 | the DTO |
 | Create | 201 | `ResponseEntity.status(HttpStatus.CREATED).body(dto)` (the contract uses no `Location` header) |
 | Nothing to return (delete, logout, change password) | 204 | `ResponseEntity.noContent().build()` |
-| Contract says `MessageResponse` | 200 | `new MessageResponse("...")` |
+| Contract says `MessageResponse` | 200 | `new MessageResponse("...")` *(currently only the 4 `auth.yaml` flows: `verify-email`, `resend-verification`, `forgot-password`, `reset-password`)* |
 
 - A field without a value is sent as `null`, never omitted; an empty collection is `[]`. Do not set `NON_NULL` / `NON_EMPTY` inclusion.
 - A success body carries no `message` unless the contract declares one.
+- **Do not reuse `common.api.MessageResponse` outside contracts that explicitly declare `MessageResponse`**: other modules must return `204 No Content` when no body is needed (e.g. deletes), their own domain `record` DTOs for creates/updates/actions, `PaginationResponse` / `CursorPaginationResponse` for lists, and throw `AppException` (`ErrorResponse`) for errors.
 
 ### Lists
 
