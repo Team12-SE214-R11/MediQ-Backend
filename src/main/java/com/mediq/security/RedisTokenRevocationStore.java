@@ -6,15 +6,14 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * Redis-backed {@link TokenRevocationStore}. Active whenever {@link StringRedisTemplate} is present in the context.
+ * Redis-backed {@link TokenRevocationStore}. Registered unconditionally as a {@link Service} so {@code @ComponentScan}
+ * does not evaluate {@code @ConditionalOnBean(StringRedisTemplate.class)} before Redis auto-configuration runs.
  */
 @Service
-@ConditionalOnBean(StringRedisTemplate.class)
 public class RedisTokenRevocationStore implements TokenRevocationStore {
 
 	static final String JTI_KEY_PREFIX = "mediq:blacklist:jti:";
