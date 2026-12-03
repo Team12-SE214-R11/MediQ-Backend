@@ -41,10 +41,8 @@ public class EmailTemplateRenderer {
 						Vui lòng mở liên kết sau để xác minh email (hiệu lực 24 giờ):
 						%s
 
-						Hoặc nhập mã xác minh: %s
-
 						Nếu bạn không thực hiện đăng ký, vui lòng bỏ qua email này.
-						""".formatted(displayName, url, token);
+						""".formatted(displayName, url);
 				String html = applyPlaceholders(templateHtml, displayName, url, token);
 				yield new RenderedEmail(subject, html, text);
 			}
@@ -58,10 +56,8 @@ public class EmailTemplateRenderer {
 						Vui lòng mở liên kết sau trong vòng 10 phút:
 						%s
 
-						Hoặc sử dụng mã đặt lại mật khẩu: %s
-
 						Nếu bạn không yêu cầu thao tác này, hãy bỏ qua email này.
-						""".formatted(displayName, url, token);
+						""".formatted(displayName, url);
 				String html = applyPlaceholders(templateHtml, displayName, url, token);
 				yield new RenderedEmail(subject, html, text);
 			}
