@@ -124,10 +124,33 @@ class ApiWebConfigTest {
 		assertThat(value.note()).isEqualTo(" x ");
 	}
 
+	/** The contract declares types, so a wrong JSON type is INVALID_FORMAT (422), never silently converted. */
+	@Test
+	void wrongJsonTypesAreRejected() throws Exception {
+		for (String json : List.of("""
+				{"title":"abc","password":"x","hidden":"true"}""", """
+				{"title":"abc","password":"x","hidden":1}""", """
+				{"title":"abc","password":"x","days":"7"}""", """
+				{"title":"abc","password":"x","days":1.5}""", """
+				{"title":123,"password":"x"}""", """
+				{"title":true,"password":"x"}""")) {
+			postJson("/api/v1/echo/body", json).andExpect(status().isUnprocessableEntity())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+				.andExpect(jsonPath("$.errors[0].code").value("INVALID_FORMAT"));
+		}
+	}
+
+	@Test
+	void correctTypesStillPass() throws Exception {
+		postJson("/api/v1/echo/body", """
+				{"title":"abc","password":"x","hidden":true,"days":7}""").andExpect(status().isOk());
+	}
+
 	record Nested(String note) {
 	}
 
-	record Body(@NotBlank @Size(min = 3) String title, List<String> tags, Nested nested, String password) {
+	record Body(@NotBlank @Size(min = 3) String title, List<String> tags, Nested nested, String password,
+			Boolean hidden, Integer days) {
 	}
 
 	record Query(@NotBlank String keyword) {

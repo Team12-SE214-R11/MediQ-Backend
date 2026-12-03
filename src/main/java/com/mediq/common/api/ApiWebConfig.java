@@ -1,5 +1,7 @@
 package com.mediq.common.api;
 
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.module.SimpleModule;
 
@@ -36,13 +38,19 @@ public class ApiWebConfig implements WebMvcConfigurer {
 
 	/**
 	 * Trimming is installed on a copy of the mapper used for HTTP only, so JSON the application reads from elsewhere
-	 * (database, cache, third parties) is never altered.
+	 * (database, cache, third parties) is never altered. The same copy is strict about types: the contract declares
+	 * boolean, integer and string fields (SRS 3.1.4.4, REQ-DV-011), so {@code "true"}, {@code 1} or {@code 1.5} in the
+	 * wrong place is a 422 INVALID_FORMAT rather than a silent conversion.
 	 */
 	@Override
 	public void configureMessageConverters(HttpMessageConverters.ServerBuilder builder) {
 		SimpleModule trimming = new SimpleModule("mediq-input-trimming")
 			.addDeserializer(String.class, new TrimmingStringDeserializer());
-		builder.withJsonConverter(new JacksonJsonHttpMessageConverter(jsonMapper.rebuild().addModule(trimming).build()));
+		builder.withJsonConverter(new JacksonJsonHttpMessageConverter(jsonMapper.rebuild()
+			.disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+			.disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+			.addModule(trimming)
+			.build()));
 	}
 
 }

@@ -1,6 +1,7 @@
 package com.mediq.common.api;
 
 import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
 import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.deser.jdk.StringDeserializer;
 import tools.jackson.databind.deser.std.StdScalarDeserializer;
@@ -18,6 +19,11 @@ final class TrimmingStringDeserializer extends StdScalarDeserializer<String> {
 
 	@Override
 	public String deserialize(JsonParser parser, DeserializationContext context) {
+		// A number or boolean is not text; reject it instead of converting it.
+		JsonToken token = parser.currentToken();
+		if (token != JsonToken.VALUE_STRING && token.isScalarValue()) {
+			return (String) context.handleUnexpectedToken(String.class, parser);
+		}
 		String value = StringDeserializer.instance.deserialize(parser, context);
 		return value == null ? null : value.strip();
 	}
