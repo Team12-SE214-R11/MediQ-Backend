@@ -1,7 +1,23 @@
 package com.mediq.auth.internal;
 
+import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
 
+import com.mediq.auth.Passkey;
+import com.mediq.auth.dto.PasskeyChallengeOptions.AuthenticatorSelection;
+import com.mediq.auth.dto.PasskeyChallengeOptions.CredentialDescriptor;
+import com.mediq.auth.dto.PasskeyChallengeOptions.LoginOptionsResponse;
+import com.mediq.auth.dto.PasskeyChallengeOptions.LoginPublicKeyOptions;
+import com.mediq.auth.dto.PasskeyChallengeOptions.PublicKeyCredParam;
+import com.mediq.auth.dto.PasskeyChallengeOptions.RegisterOptionsResponse;
+import com.mediq.auth.dto.PasskeyChallengeOptions.RegisterPublicKeyOptions;
+import com.mediq.auth.dto.PasskeyChallengeOptions.RelyingParty;
+import com.mediq.auth.dto.PasskeyChallengeOptions.UserEntity;
+import com.mediq.auth.dto.PasskeyChallengePurpose;
+import com.mediq.auth.dto.PasskeyListResponse;
+import com.mediq.auth.dto.PasskeySummary;
 import com.mediq.auth.dto.PendingTwoFactorResponse;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.SessionResponse;
@@ -10,6 +26,7 @@ import com.mediq.auth.dto.TwoFactorResponse;
 import com.mediq.common.api.MessageResponse;
 import com.mediq.security.JwtTokenProvider.IssuedAccessToken;
 import com.mediq.user.UserAccountService.AccountAuthView;
+import com.mediq.user.UserAccountService.AccountCredentialView;
 
 /** Maps authentication results and user views into {@code auth} response DTOs. */
 final class AuthMapper {
@@ -82,6 +99,43 @@ final class AuthMapper {
 	/** Builds confirmation response after disabling TOTP 2FA. */
 	static TwoFactorResponse toTwoFactorDisabledResponse() {
 		return new TwoFactorResponse(TwoFactorAction.DISABLE, false, null, null, TWO_FACTOR_DISABLED_MESSAGE);
+	}
+
+	/** Builds WebAuthn assertion options for discoverable Passkey sign-in. */
+	static LoginOptionsResponse toLoginPasskeyOptions(String challenge, String rpId, long timeoutMs) {
+		return new LoginOptionsResponse(PasskeyChallengePurpose.LOGIN,
+				new LoginPublicKeyOptions(challenge, rpId, timeoutMs, "required"));
+	}
+
+	/** Builds WebAuthn credential creation options bound to opaque UUID user handle and excluded keys. */
+	static RegisterOptionsResponse toRegisterPasskeyOptions(String challenge, String rpId, String rpName,
+			AccountCredentialView account, List<Passkey> existingPasskeys, long timeoutMs) {
+		byte[] uuidBytes = ByteBuffer.allocate(16)
+			.putLong(account.id().getMostSignificantBits())
+			.putLong(account.id().getLeastSignificantBits())
+			.array();
+		String userHandle = Base64.getUrlEncoder().withoutPadding().encodeToString(uuidBytes);
+
+		List<PublicKeyCredParam> credParams = List.of(new PublicKeyCredParam("public-key", -7),
+				new PublicKeyCredParam("public-key", -257));
+		List<CredentialDescriptor> excludes = existingPasskeys.stream()
+			.map(pk -> new CredentialDescriptor("public-key", pk.getCredentialId()))
+			.toList();
+
+		RegisterPublicKeyOptions options = new RegisterPublicKeyOptions(challenge, new RelyingParty(rpId, rpName),
+				new UserEntity(userHandle, account.username(), account.displayName()), credParams, timeoutMs, excludes,
+				new AuthenticatorSelection("required", "required"), "none");
+		return new RegisterOptionsResponse(PasskeyChallengePurpose.REGISTER, options);
+	}
+
+	/** Maps a persisted {@link Passkey} entity to the safe client summary DTO. */
+	static PasskeySummary toPasskeySummary(Passkey passkey) {
+		return new PasskeySummary(passkey.getId(), passkey.getName(), passkey.getCreatedAt(), passkey.getLastUsedAt());
+	}
+
+	/** Maps a user's Passkey entities into the list wrapper response. */
+	static PasskeyListResponse toPasskeyListResponse(List<Passkey> passkeys) {
+		return new PasskeyListResponse(passkeys.stream().map(AuthMapper::toPasskeySummary).toList());
 	}
 
 }

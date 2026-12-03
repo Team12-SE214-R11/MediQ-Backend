@@ -8,8 +8,15 @@ import com.mediq.auth.AuthService.SessionTokenPair;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
+import com.mediq.auth.dto.PasskeyChallengeOptions;
+import com.mediq.auth.dto.PasskeyChallengeRequest;
+import com.mediq.auth.dto.PasskeyListResponse;
+import com.mediq.auth.dto.PasskeyLoginRequest;
+import com.mediq.auth.dto.PasskeySummary;
+import com.mediq.auth.dto.RegisterPasskeyRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
+import com.mediq.auth.dto.RenamePasskeyRequest;
 import com.mediq.auth.dto.ResendVerificationRequest;
 import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
@@ -33,6 +40,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -142,6 +153,53 @@ public class AuthController {
 			throw new AppException(CommonErrorCode.FORBIDDEN);
 		}
 		authService.changePassword(UUID.fromString(jwt.getSubject()), refreshToken, request);
+		return ResponseEntity.noContent().cacheControl(NO_STORE).build();
+	}
+
+	/** Issues a 5-minute WebAuthn challenge for login (Guest) or Passkey registration (Bearer) (API-AUTH-12). */
+	@PostMapping("/passkey/challenge")
+	public ResponseEntity<PasskeyChallengeOptions> createPasskeyChallenge(@AuthenticationPrincipal Jwt jwt,
+			@Valid @RequestBody PasskeyChallengeRequest request) {
+		UUID accountId = jwt != null ? UUID.fromString(jwt.getSubject()) : null;
+		return ResponseEntity.ok()
+			.cacheControl(NO_STORE)
+			.body(authService.createPasskeyChallenge(request.purpose(), accountId));
+	}
+
+	/** Verifies WebAuthn attestation and registers a Passkey on the authenticated account (API-AUTH-13, UC-AUTH-008.1). */
+	@PostMapping("/passkey/register")
+	public ResponseEntity<PasskeySummary> registerPasskey(@AuthenticationPrincipal Jwt jwt,
+			@Valid @RequestBody RegisterPasskeyRequest request) {
+		PasskeySummary summary = authService.registerPasskey(UUID.fromString(jwt.getSubject()), request);
+		return ResponseEntity.status(HttpStatus.CREATED).cacheControl(NO_STORE).body(summary);
+	}
+
+	/** Verifies a WebAuthn assertion and issues an Access Token + Refresh Token cookie (API-AUTH-11, UC-AUTH-008.2). */
+	@PostMapping("/passkey/login")
+	public ResponseEntity<SessionResponse> loginWithPasskey(@Valid @RequestBody PasskeyLoginRequest request,
+			HttpServletRequest httpRequest) {
+		return sessionResponse(authService.loginWithPasskey(request, clientMetadata(httpRequest)));
+	}
+
+	/** Lists Passkeys owned by the signed-in user without exposing raw keys (API-AUTH-14, UC-AUTH-011.1). */
+	@GetMapping("/passkeys")
+	public ResponseEntity<PasskeyListResponse> listPasskeys(@AuthenticationPrincipal Jwt jwt) {
+		return ResponseEntity.ok().cacheControl(NO_STORE).body(authService.listPasskeys(UUID.fromString(jwt.getSubject())));
+	}
+
+	/** Renames a Passkey owned by the signed-in user (API-AUTH-15, UC-AUTH-011.2). */
+	@PatchMapping("/passkeys/{id}")
+	public ResponseEntity<PasskeySummary> renamePasskey(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+			@Valid @RequestBody RenamePasskeyRequest request) {
+		return ResponseEntity.ok()
+			.cacheControl(NO_STORE)
+			.body(authService.renamePasskey(UUID.fromString(jwt.getSubject()), id, request));
+	}
+
+	/** Permanently deletes a Passkey owned by the signed-in user without closing sessions (API-AUTH-16, UC-AUTH-011.3). */
+	@DeleteMapping("/passkeys/{id}")
+	public ResponseEntity<Void> deletePasskey(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+		authService.deletePasskey(UUID.fromString(jwt.getSubject()), id);
 		return ResponseEntity.noContent().cacheControl(NO_STORE).build();
 	}
 

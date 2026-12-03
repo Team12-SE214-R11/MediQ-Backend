@@ -8,6 +8,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -15,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -24,9 +28,16 @@ import com.mediq.auth.AuthService.SessionTokenPair;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
+import com.mediq.auth.dto.PasskeyChallengeOptions;
+import com.mediq.auth.dto.PasskeyChallengePurpose;
+import com.mediq.auth.dto.PasskeyListResponse;
+import com.mediq.auth.dto.PasskeyLoginRequest;
+import com.mediq.auth.dto.PasskeySummary;
 import com.mediq.auth.dto.PendingTwoFactorResponse;
+import com.mediq.auth.dto.RegisterPasskeyRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
+import com.mediq.auth.dto.RenamePasskeyRequest;
 import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
 import com.mediq.auth.dto.TwoFactorAction;
@@ -321,6 +332,120 @@ class AuthControllerWebTest {
 
 		verify(authService).changePassword(userId, "current-rt",
 				new ChangePasswordRequest("MediQ2026!", "MediQ2026!New"));
+	}
+
+	@Test
+	void passkeyChallengeRegisterLoginAndManagementEndpointsMatchOpenApiContracts() throws Exception {
+		when(authService.createPasskeyChallenge(PasskeyChallengePurpose.LOGIN, null))
+			.thenReturn(new PasskeyChallengeOptions.LoginOptionsResponse(PasskeyChallengePurpose.LOGIN,
+					new PasskeyChallengeOptions.LoginPublicKeyOptions("c29tZS1yYW5kb20tMzItYnl0ZS1jaGFsbGVuZ2UtMDA",
+							"localhost", 300000L, "required")));
+
+		mvc.perform(post("/api/v1/auth/passkey/challenge").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "purpose": "LOGIN" }
+				"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(jsonPath("$.purpose").value("LOGIN"))
+			.andExpect(jsonPath("$.publicKey.rpId").value("localhost"));
+
+		String overlongId = "a".repeat(256);
+		mvc.perform(post("/api/v1/auth/passkey/login").contentType(MediaType.APPLICATION_JSON).content("""
+				{
+				  "challenge": "c29tZS1yYW5kb20tMzItYnl0ZS1jaGFsbGVuZ2UtMDA",
+				  "credential": {
+				    "id": "%s",
+				    "rawId": "%s",
+				    "type": "public-key",
+				    "response": {
+				      "clientDataJSON": "abc",
+				      "authenticatorData": "def",
+				      "signature": "ghi"
+				    }
+				  }
+				}
+				""".formatted(overlongId, overlongId)))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors[?(@.field=='credential.id')].code", hasItem("MAX_LENGTH_EXCEEDED")));
+
+		when(authService.loginWithPasskey(any(PasskeyLoginRequest.class), any(ClientMetadata.class)))
+			.thenReturn(new SessionTokenPair(new SessionResponse("pk-at", "Bearer", 900L, Role.NORMAL_USER), "pk-rt"));
+
+		mvc.perform(post("/api/v1/auth/passkey/login").contentType(MediaType.APPLICATION_JSON).content("""
+				{
+				  "challenge": "c29tZS1yYW5kb20tMzItYnl0ZS1jaGFsbGVuZ2UtMDA",
+				  "credential": {
+				    "id": "Y3JlZGVudGlhbC1pZA",
+				    "rawId": "Y3JlZGVudGlhbC1pZA",
+				    "type": "public-key",
+				    "response": {
+				      "clientDataJSON": "abc",
+				      "authenticatorData": "def",
+				      "signature": "ghi"
+				    }
+				  }
+				}
+				"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refreshToken=pk-rt")))
+			.andExpect(jsonPath("$.accessToken").value("pk-at"));
+
+		UUID userId = UUID.randomUUID();
+		UUID passkeyId = UUID.randomUUID();
+		Instant createdAt = Instant.parse("2026-12-03T10:00:00Z");
+
+		when(authService.registerPasskey(eq(userId), any(RegisterPasskeyRequest.class)))
+			.thenReturn(new PasskeySummary(passkeyId, "MacBook", createdAt, null));
+		mvc.perform(post("/api/v1/auth/passkey/register").with(accessJwt(userId, "NORMAL_USER"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{
+					  "challenge": "c29tZS1yYW5kb20tMzItYnl0ZS1jaGFsbGVuZ2UtMDA",
+					  "credential": {
+					    "id": "Y3JlZGVudGlhbC1pZA",
+					    "rawId": "Y3JlZGVudGlhbC1pZA",
+					    "type": "public-key",
+					    "response": {
+					      "clientDataJSON": "abc",
+					      "attestationObject": "def",
+					      "transports": ["internal"]
+					    }
+					  },
+					  "name": "MacBook"
+					}
+					"""))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.id").value(passkeyId.toString()))
+			.andExpect(jsonPath("$.name").value("MacBook"));
+
+		when(authService.listPasskeys(userId))
+			.thenReturn(new PasskeyListResponse(List.of(new PasskeySummary(passkeyId, "MacBook", createdAt, null))));
+		mvc.perform(get("/api/v1/auth/passkeys").with(accessJwt(userId, "NORMAL_USER")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data[0].id").value(passkeyId.toString()));
+
+		mvc.perform(patch("/api/v1/auth/passkeys/not-a-uuid").with(accessJwt(userId, "NORMAL_USER"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "name": "Phone" }
+					"""))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors[?(@.field=='id')].code", hasItem("INVALID_FORMAT")));
+
+		when(authService.renamePasskey(userId, passkeyId, new RenamePasskeyRequest("Phone")))
+			.thenReturn(new PasskeySummary(passkeyId, "Phone", createdAt, null));
+		mvc.perform(patch("/api/v1/auth/passkeys/" + passkeyId).with(accessJwt(userId, "NORMAL_USER"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "name": "  Phone  " }
+					"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.name").value("Phone"));
+
+		mvc.perform(delete("/api/v1/auth/passkeys/" + passkeyId).with(accessJwt(userId, "NORMAL_USER")))
+			.andExpect(status().isNoContent())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+		verify(authService).deletePasskey(userId, passkeyId);
 	}
 
 	private static JwtRequestPostProcessor accessJwt(UUID accountId, String role) {

@@ -5,9 +5,16 @@ import java.util.UUID;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
+import com.mediq.auth.dto.PasskeyChallengeOptions;
+import com.mediq.auth.dto.PasskeyChallengePurpose;
+import com.mediq.auth.dto.PasskeyListResponse;
+import com.mediq.auth.dto.PasskeyLoginRequest;
+import com.mediq.auth.dto.PasskeySummary;
 import com.mediq.auth.dto.PendingTwoFactorResponse;
+import com.mediq.auth.dto.RegisterPasskeyRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
+import com.mediq.auth.dto.RenamePasskeyRequest;
 import com.mediq.auth.dto.ResendVerificationRequest;
 import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
@@ -52,6 +59,24 @@ public interface AuthService {
 
 	/** Validates a 2FA login challenge and TOTP code to complete sign-in and issue tokens (UC-AUTH-007.2). */
 	SessionTokenPair verifyTwoFactor(VerifyTwoFactorRequest request, ClientMetadata metadata);
+
+	/** Issues single-use WebAuthn options for either login or registration (UC-AUTH-008.1, UC-AUTH-008.2). */
+	PasskeyChallengeOptions createPasskeyChallenge(PasskeyChallengePurpose purpose, UUID accountIdOrNull);
+
+	/** Verifies WebAuthn attestation and persists a new Passkey for the signed-in user (UC-AUTH-008.1). */
+	PasskeySummary registerPasskey(UUID accountId, RegisterPasskeyRequest request);
+
+	/** Verifies WebAuthn assertion and issues session tokens without password or 2FA (UC-AUTH-008.2). */
+	SessionTokenPair loginWithPasskey(PasskeyLoginRequest request, ClientMetadata metadata);
+
+	/** Lists all Passkeys registered on the signed-in account (UC-AUTH-011.1). */
+	PasskeyListResponse listPasskeys(UUID accountId);
+
+	/** Renames a Passkey owned by the signed-in account (UC-AUTH-011.2). */
+	PasskeySummary renamePasskey(UUID accountId, UUID passkeyId, RenamePasskeyRequest request);
+
+	/** Permanently deletes a Passkey owned by the signed-in account (UC-AUTH-011.3). */
+	void deletePasskey(UUID accountId, UUID passkeyId);
 
 	/** Discriminates a complete login session from a pending 2FA challenge step (API-AUTH-04). */
 	sealed interface LoginOutcome permits LoginOutcome.Authenticated, LoginOutcome.TwoFactorRequired {

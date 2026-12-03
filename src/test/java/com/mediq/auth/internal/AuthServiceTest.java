@@ -96,6 +96,9 @@ class AuthServiceTest {
 	private TwoFactorStateStore twoFactorStateStore;
 
 	@Mock
+	private PasskeyService passkeyService;
+
+	@Mock
 	private PasswordEncoder passwordEncoder;
 
 	private AuthServiceImpl authService;
@@ -104,7 +107,7 @@ class AuthServiceTest {
 	void setUp() {
 		authService = new AuthServiceImpl(userAccountService, verificationTokenRepository, passwordResetTokenRepository,
 				refreshSessionService, emailOutboxService, resendRateLimiter, totpService, totpSecretCipher,
-				twoFactorStateStore, passwordEncoder, Clock.fixed(NOW, ZoneOffset.UTC));
+				twoFactorStateStore, passkeyService, passwordEncoder, Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	@Test

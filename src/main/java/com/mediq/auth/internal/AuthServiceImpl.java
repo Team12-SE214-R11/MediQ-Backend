@@ -22,8 +22,15 @@ import com.mediq.auth.TwoFactorStateStore;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
+import com.mediq.auth.dto.PasskeyChallengeOptions;
+import com.mediq.auth.dto.PasskeyChallengePurpose;
+import com.mediq.auth.dto.PasskeyListResponse;
+import com.mediq.auth.dto.PasskeyLoginRequest;
+import com.mediq.auth.dto.PasskeySummary;
+import com.mediq.auth.dto.RegisterPasskeyRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
+import com.mediq.auth.dto.RenamePasskeyRequest;
 import com.mediq.auth.dto.ResendVerificationRequest;
 import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.TwoFactorRequest;
@@ -66,6 +73,7 @@ public class AuthServiceImpl implements AuthService {
 	private final TotpService totpService;
 	private final TotpSecretCipher totpSecretCipher;
 	private final TwoFactorStateStore twoFactorStateStore;
+	private final PasskeyService passkeyService;
 	private final PasswordEncoder passwordEncoder;
 	private final Clock clock;
 
@@ -74,7 +82,7 @@ public class AuthServiceImpl implements AuthService {
 			PasswordResetTokenRepository passwordResetTokenRepository, RefreshSessionService refreshSessionService,
 			EmailOutboxService emailOutboxService, ResendVerificationRateLimiter resendRateLimiter,
 			TotpService totpService, TotpSecretCipher totpSecretCipher, TwoFactorStateStore twoFactorStateStore,
-			PasswordEncoder passwordEncoder, Clock clock) {
+			PasskeyService passkeyService, PasswordEncoder passwordEncoder, Clock clock) {
 		this.userAccountService = userAccountService;
 		this.verificationTokenRepository = verificationTokenRepository;
 		this.passwordResetTokenRepository = passwordResetTokenRepository;
@@ -84,6 +92,7 @@ public class AuthServiceImpl implements AuthService {
 		this.totpService = totpService;
 		this.totpSecretCipher = totpSecretCipher;
 		this.twoFactorStateStore = twoFactorStateStore;
+		this.passkeyService = passkeyService;
 		this.passwordEncoder = passwordEncoder;
 		this.clock = clock;
 	}
@@ -377,6 +386,42 @@ public class AuthServiceImpl implements AuthService {
 			throw new AppException(AuthErrorCode.CHALLENGE_EXPIRED);
 		}
 		return refreshSessionService.issueNewSession(account, metadata);
+	}
+
+	/** Delegates WebAuthn challenge issuance to {@link PasskeyService}. */
+	@Override
+	public PasskeyChallengeOptions createPasskeyChallenge(PasskeyChallengePurpose purpose, UUID accountIdOrNull) {
+		return passkeyService.createChallenge(purpose, accountIdOrNull);
+	}
+
+	/** Delegates WebAuthn Passkey registration to {@link PasskeyService}. */
+	@Override
+	public PasskeySummary registerPasskey(UUID accountId, RegisterPasskeyRequest request) {
+		return passkeyService.registerPasskey(accountId, request);
+	}
+
+	/** Delegates WebAuthn Passkey login to {@link PasskeyService}. */
+	@Override
+	public SessionTokenPair loginWithPasskey(PasskeyLoginRequest request, ClientMetadata metadata) {
+		return passkeyService.loginWithPasskey(request, metadata);
+	}
+
+	/** Delegates Passkey listing to {@link PasskeyService}. */
+	@Override
+	public PasskeyListResponse listPasskeys(UUID accountId) {
+		return passkeyService.listPasskeys(accountId);
+	}
+
+	/** Delegates Passkey renaming to {@link PasskeyService}. */
+	@Override
+	public PasskeySummary renamePasskey(UUID accountId, UUID passkeyId, RenamePasskeyRequest request) {
+		return passkeyService.renamePasskey(accountId, passkeyId, request);
+	}
+
+	/** Delegates Passkey deletion to {@link PasskeyService}. */
+	@Override
+	public void deletePasskey(UUID accountId, UUID passkeyId) {
+		passkeyService.deletePasskey(accountId, passkeyId);
 	}
 
 	/** Generates and caches a temporary encrypted Base32 secret when 2FA is not yet active. */
