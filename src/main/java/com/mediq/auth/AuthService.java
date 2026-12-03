@@ -5,12 +5,16 @@ import java.util.UUID;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
+import com.mediq.auth.dto.PendingTwoFactorResponse;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
 import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
+import com.mediq.auth.dto.TwoFactorRequest;
+import com.mediq.auth.dto.TwoFactorResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
+import com.mediq.auth.dto.VerifyTwoFactorRequest;
 import com.mediq.common.api.MessageResponse;
 
 /** Authentication, session management, and account verification operations (FR-01). */
@@ -22,7 +26,7 @@ public interface AuthService {
 
 	MessageResponse resendVerification(ResendVerificationRequest request);
 
-	SessionTokenPair login(LoginRequest request, ClientMetadata metadata);
+	LoginOutcome login(LoginRequest request, ClientMetadata metadata);
 
 	SessionTokenPair refresh(String rawRefreshToken, ClientMetadata metadata);
 
@@ -33,6 +37,21 @@ public interface AuthService {
 	MessageResponse resetPassword(ResetPasswordRequest request);
 
 	void changePassword(UUID accountId, String currentRefreshToken, ChangePasswordRequest request);
+
+	TwoFactorResponse manageTwoFactor(UUID accountId, TwoFactorRequest request);
+
+	SessionTokenPair verifyTwoFactor(VerifyTwoFactorRequest request, ClientMetadata metadata);
+
+	/** Discriminates a complete login session from a pending 2FA challenge step (API-AUTH-04). */
+	sealed interface LoginOutcome permits LoginOutcome.Authenticated, LoginOutcome.TwoFactorRequired {
+
+		record Authenticated(SessionTokenPair session) implements LoginOutcome {
+		}
+
+		record TwoFactorRequired(PendingTwoFactorResponse challenge) implements LoginOutcome {
+		}
+
+	}
 
 	/** Pairs the public session JSON payload with the raw Refresh Token placed in the HttpOnly cookie. */
 	record SessionTokenPair(SessionResponse response, String refreshToken) {

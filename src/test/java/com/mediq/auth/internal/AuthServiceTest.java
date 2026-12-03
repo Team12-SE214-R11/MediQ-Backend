@@ -20,12 +20,14 @@ import java.util.UUID;
 
 import com.mediq.auth.AuthErrorCode;
 import com.mediq.auth.AuthService.ClientMetadata;
+import com.mediq.auth.AuthService.LoginOutcome;
 import com.mediq.auth.AuthService.SessionTokenPair;
 import com.mediq.auth.EmailVerificationToken;
 import com.mediq.auth.EmailVerificationTokenRepository;
 import com.mediq.auth.PasswordResetToken;
 import com.mediq.auth.PasswordResetTokenRepository;
 import com.mediq.auth.ResendVerificationRateLimiter;
+import com.mediq.auth.TwoFactorStateStore;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
@@ -34,7 +36,11 @@ import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
 import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
+import com.mediq.auth.dto.TwoFactorAction;
+import com.mediq.auth.dto.TwoFactorRequest;
+import com.mediq.auth.dto.TwoFactorResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
+import com.mediq.auth.dto.VerifyTwoFactorRequest;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.FieldErrorCode;
@@ -81,6 +87,15 @@ class AuthServiceTest {
 	private ResendVerificationRateLimiter resendRateLimiter;
 
 	@Mock
+	private TotpService totpService;
+
+	@Mock
+	private TotpSecretCipher totpSecretCipher;
+
+	@Mock
+	private TwoFactorStateStore twoFactorStateStore;
+
+	@Mock
 	private PasswordEncoder passwordEncoder;
 
 	private AuthServiceImpl authService;
@@ -88,8 +103,8 @@ class AuthServiceTest {
 	@BeforeEach
 	void setUp() {
 		authService = new AuthServiceImpl(userAccountService, verificationTokenRepository, passwordResetTokenRepository,
-				refreshSessionService, emailOutboxService, resendRateLimiter, passwordEncoder,
-				Clock.fixed(NOW, ZoneOffset.UTC));
+				refreshSessionService, emailOutboxService, resendRateLimiter, totpService, totpSecretCipher,
+				twoFactorStateStore, passwordEncoder, Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	@Test
@@ -272,8 +287,9 @@ class AuthServiceTest {
 		verifyNoInteractions(passwordEncoder);
 
 		Instant lockExpires = NOW.plusSeconds(600);
-		AccountCredentialView lockedAccount = new AccountCredentialView(accountId, "locked@example.test", "Locked",
-				Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, "hash", (short) 5, lockExpires, null, null);
+		AccountCredentialView lockedAccount = new AccountCredentialView(accountId, "locked@example.test", "locked1",
+				"Locked", Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, null, "hash", (short) 5, lockExpires,
+				null, null);
 		when(userAccountService.findCredentialsByEmail("locked@example.test")).thenReturn(Optional.of(lockedAccount));
 		assertThatThrownBy(() -> authService.login(new LoginRequest("locked@example.test", "MediQ2026!"),
 				ClientMetadata.empty()))
@@ -286,8 +302,9 @@ class AuthServiceTest {
 		verifyNoInteractions(passwordEncoder);
 
 		// Unverified + wrong password must still return INVALID_CREDENTIALS (not EMAIL_NOT_VERIFIED) and record attempt.
-		AccountCredentialView unverified = new AccountCredentialView(accountId, "unverified@example.test", "User",
-				Role.NORMAL_USER, AccountStatus.ACTIVE, false, false, "hash", (short) 0, null, null, null);
+		AccountCredentialView unverified = new AccountCredentialView(accountId, "unverified@example.test", "u1",
+				"User", Role.NORMAL_USER, AccountStatus.ACTIVE, false, false, null, "hash", (short) 0, null, null,
+				null);
 		when(userAccountService.findCredentialsByEmail("unverified@example.test")).thenReturn(Optional.of(unverified));
 		when(passwordEncoder.matches("WrongPass!", "hash")).thenReturn(false);
 		assertThatThrownBy(() -> authService.login(new LoginRequest("unverified@example.test", "WrongPass!"),
@@ -304,9 +321,9 @@ class AuthServiceTest {
 			.extracting("errorCode")
 			.isEqualTo(AuthErrorCode.EMAIL_NOT_VERIFIED);
 
-		AccountCredentialView suspended = new AccountCredentialView(accountId, "suspended@example.test", "User",
-				Role.NORMAL_USER, AccountStatus.SUSPENDED, true, false, "hash", (short) 0, null, NOW.plusSeconds(3600),
-				null);
+		AccountCredentialView suspended = new AccountCredentialView(accountId, "suspended@example.test", "u2", "User",
+				Role.NORMAL_USER, AccountStatus.SUSPENDED, true, false, null, "hash", (short) 0, null,
+				NOW.plusSeconds(3600), null);
 		when(userAccountService.findCredentialsByEmail("suspended@example.test")).thenReturn(Optional.of(suspended));
 		assertThatThrownBy(() -> authService.login(new LoginRequest("suspended@example.test", "MediQ2026!"),
 				ClientMetadata.empty()))
@@ -321,8 +338,8 @@ class AuthServiceTest {
 	@Test
 	void loginSuccessAndRefreshAndLogoutDelegateToRefreshSessionService() {
 		UUID accountId = UUID.randomUUID();
-		AccountCredentialView active = new AccountCredentialView(accountId, "duy@example.test", "Duy",
-				Role.VERIFIED_DOCTOR, AccountStatus.ACTIVE, true, false, "hash", (short) 2, null, null, null);
+		AccountCredentialView active = new AccountCredentialView(accountId, "duy@example.test", "duy1", "Duy",
+				Role.VERIFIED_DOCTOR, AccountStatus.ACTIVE, true, false, null, "hash", (short) 2, null, null, null);
 		when(userAccountService.findCredentialsByEmail("duy@example.test")).thenReturn(Optional.of(active));
 		when(passwordEncoder.matches("MediQ2026!", "hash")).thenReturn(true);
 		SessionTokenPair expectedSession = new SessionTokenPair(
@@ -332,7 +349,7 @@ class AuthServiceTest {
 		when(refreshSessionService.rotateSession("refresh-jwt", metadata)).thenReturn(expectedSession);
 
 		assertThat(authService.login(new LoginRequest("Duy@Example.TEST", "MediQ2026!"), metadata))
-			.isEqualTo(expectedSession);
+			.isEqualTo(new LoginOutcome.Authenticated(expectedSession));
 		assertThat(authService.refresh("refresh-jwt", metadata)).isEqualTo(expectedSession);
 
 		authService.logout(accountId, "refresh-jwt");
@@ -347,16 +364,16 @@ class AuthServiceTest {
 		verifyNoInteractions(passwordResetTokenRepository, emailOutboxService);
 
 		UUID accountId = UUID.randomUUID();
-		AccountCredentialView suspended = new AccountCredentialView(accountId, "sus@example.test", "Suspended",
-				Role.NORMAL_USER, AccountStatus.SUSPENDED, true, false, "hash", (short) 0, null, NOW.plusSeconds(60),
-				null);
+		AccountCredentialView suspended = new AccountCredentialView(accountId, "sus@example.test", "sus1", "Suspended",
+				Role.NORMAL_USER, AccountStatus.SUSPENDED, true, false, null, "hash", (short) 0, null,
+				NOW.plusSeconds(60), null);
 		when(userAccountService.findCredentialsByEmail("sus@example.test")).thenReturn(Optional.of(suspended));
 		assertThat(authService.forgotPassword(new ForgotPasswordRequest("sus@example.test")).message())
 			.isEqualTo(AuthMapper.FORGOT_PASSWORD_ACCEPTED_MESSAGE);
 		verifyNoInteractions(passwordResetTokenRepository, emailOutboxService);
 
-		AccountCredentialView active = new AccountCredentialView(accountId, "duy@example.test", "Duy",
-				Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, "hash", (short) 0, null, null, null);
+		AccountCredentialView active = new AccountCredentialView(accountId, "duy@example.test", "duy1", "Duy",
+				Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, null, "hash", (short) 0, null, null, null);
 		when(userAccountService.findCredentialsByEmail("duy@example.test")).thenReturn(Optional.of(active));
 		MessageResponse accepted = authService.forgotPassword(new ForgotPasswordRequest("Duy@Example.TEST"));
 		assertThat(accepted.message()).isEqualTo(AuthMapper.FORGOT_PASSWORD_ACCEPTED_MESSAGE);
@@ -388,8 +405,8 @@ class AuthServiceTest {
 		ReflectionTestUtils.setField(valid, "id", tokenId);
 		when(passwordResetTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(valid));
 		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(new AccountCredentialView(
-				accountId, "duy@example.test", "Duy", Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, "old-hash",
-				(short) 5, NOW.plusSeconds(600), null, null)));
+				accountId, "duy@example.test", "duy1", "Duy", Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, null,
+				"old-hash", (short) 5, NOW.plusSeconds(600), null, null)));
 		when(passwordResetTokenRepository.markUsedIfUnused(tokenId, NOW)).thenReturn(1);
 		when(passwordEncoder.encode("MediQ2026!New")).thenReturn("new-hash");
 
@@ -422,8 +439,9 @@ class AuthServiceTest {
 				});
 			});
 
-		AccountCredentialView doctor = new AccountCredentialView(accountId, "doc@mediq.health", "Dr A",
-				Role.VERIFIED_DOCTOR, AccountStatus.ACTIVE, true, false, "current-hash", (short) 0, null, null, null);
+		AccountCredentialView doctor = new AccountCredentialView(accountId, "doc@mediq.health", "doc1", "Dr A",
+				Role.VERIFIED_DOCTOR, AccountStatus.ACTIVE, true, false, null, "current-hash", (short) 0, null, null,
+				null);
 		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(doctor));
 		when(refreshSessionService.requireActiveSessionFamily(accountId, "rt")).thenReturn(currentFamilyId);
 		when(passwordEncoder.matches("WrongPass!", "current-hash")).thenReturn(false);
@@ -441,6 +459,114 @@ class AuthServiceTest {
 		authService.changePassword(accountId, "rt", new ChangePasswordRequest("MediQ2026!", "MediQ2026!New"));
 		verify(userAccountService).updatePasswordHash(accountId, "new-hash", false);
 		verify(refreshSessionService).revokeOtherFamilies(accountId, currentFamilyId, NOW);
+	}
+
+	@Test
+	void manageTwoFactorHandlesSetupEnableDisableAndRejectsAdminDisable() {
+		UUID userId = UUID.randomUUID();
+		AccountCredentialView disabledUser = new AccountCredentialView(userId, "duy@example.test", "duy_nguyen",
+				"Duy", Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, null, "pwd-hash", (short) 0, null, null,
+				null);
+		when(userAccountService.findCredentialsById(userId)).thenReturn(Optional.of(disabledUser));
+		when(totpService.generateSecret()).thenReturn("JBSWY3DPEHPK3PXP");
+		when(totpSecretCipher.encrypt("JBSWY3DPEHPK3PXP")).thenReturn("v1:enc-secret");
+		when(totpService.buildOtpAuthUri("duy_nguyen", "JBSWY3DPEHPK3PXP")).thenReturn("otpauth://totp/MediQ:duy");
+
+		TwoFactorResponse setup = authService.manageTwoFactor(userId, new TwoFactorRequest(TwoFactorAction.SETUP, null, null));
+		assertThat(setup.action()).isEqualTo(TwoFactorAction.SETUP);
+		assertThat(setup.twoFactorEnabled()).isFalse();
+		assertThat(setup.secret()).isEqualTo("JBSWY3DPEHPK3PXP");
+		assertThat(setup.message()).isNull();
+		verify(twoFactorStateStore).savePendingSetupSecret(userId, "v1:enc-secret", Duration.ofMinutes(10));
+
+		when(passwordEncoder.matches("MediQ2026!", "pwd-hash")).thenReturn(true);
+		when(twoFactorStateStore.findPendingSetupSecret(userId)).thenReturn(Optional.of("v1:enc-secret"));
+		when(totpSecretCipher.decrypt("v1:enc-secret")).thenReturn("JBSWY3DPEHPK3PXP");
+		when(totpService.verifyCode("JBSWY3DPEHPK3PXP", "012345", NOW)).thenReturn(true);
+
+		TwoFactorResponse enabled = authService.manageTwoFactor(userId,
+				new TwoFactorRequest(TwoFactorAction.ENABLE, "MediQ2026!", "012345"));
+		assertThat(enabled.twoFactorEnabled()).isTrue();
+		assertThat(enabled.message()).isEqualTo(AuthMapper.TWO_FACTOR_ENABLED_MESSAGE);
+		verify(userAccountService).enableTwoFactor(userId, "v1:enc-secret");
+		verify(twoFactorStateStore).clearPendingSetupSecret(userId);
+
+		// Already-enabled user calling SETUP must not leak existing secret.
+		AccountCredentialView enabledUser = new AccountCredentialView(userId, "duy@example.test", "duy_nguyen",
+				"Duy", Role.NORMAL_USER, AccountStatus.ACTIVE, true, true, "v1:enc-secret", "pwd-hash", (short) 0, null,
+				null, null);
+		when(userAccountService.findCredentialsById(userId)).thenReturn(Optional.of(enabledUser));
+		TwoFactorResponse alreadyEnabled = authService.manageTwoFactor(userId,
+				new TwoFactorRequest(TwoFactorAction.SETUP, null, null));
+		assertThat(alreadyEnabled.twoFactorEnabled()).isTrue();
+		assertThat(alreadyEnabled.secret()).isNull();
+		assertThat(alreadyEnabled.message()).isEqualTo(AuthMapper.TWO_FACTOR_ALREADY_ENABLED_MESSAGE);
+
+		// ADMIN cannot disable 2FA (BR-02, UC-AUTH-007.1).
+		UUID adminId = UUID.randomUUID();
+		AccountCredentialView admin = new AccountCredentialView(adminId, "admin@mediq.health", "admin", "Admin",
+				Role.ADMIN, AccountStatus.ACTIVE, true, true, "v1:admin-sec", "pwd-hash", (short) 0, null, null, null);
+		when(userAccountService.findCredentialsById(adminId)).thenReturn(Optional.of(admin));
+		assertThatThrownBy(() -> authService.manageTwoFactor(adminId,
+				new TwoFactorRequest(TwoFactorAction.DISABLE, "MediQ2026!", "654321")))
+			.isInstanceOf(AppException.class)
+			.extracting("errorCode")
+			.isEqualTo(CommonErrorCode.ROLE_NOT_ALLOWED);
+	}
+
+	@Test
+	void loginIssuesTwoFactorChallengeAndVerifyTwoFactorCancelsAtFifthWrongCodeThenIssuesSessionOnMatch() {
+		UUID accountId = UUID.randomUUID();
+		AccountCredentialView twoFactorAccount = new AccountCredentialView(accountId, "admin@mediq.health", "admin",
+				"Admin", Role.ADMIN, AccountStatus.ACTIVE, true, true, "v1:enc-secret", "pwd-hash", (short) 0, null,
+				null, null);
+		when(userAccountService.findCredentialsByEmail("admin@mediq.health")).thenReturn(Optional.of(twoFactorAccount));
+		when(passwordEncoder.matches("MediQ2026!", "pwd-hash")).thenReturn(true);
+
+		LoginOutcome outcome = authService.login(new LoginRequest("Admin@mediq.health", "MediQ2026!"),
+				ClientMetadata.empty());
+		assertThat(outcome).isInstanceOf(LoginOutcome.TwoFactorRequired.class);
+		LoginOutcome.TwoFactorRequired pending = (LoginOutcome.TwoFactorRequired) outcome;
+		assertThat(pending.challenge().requiresTwoFactor()).isTrue();
+		assertThat(pending.challenge().expiresIn()).isEqualTo(300L);
+		verify(twoFactorStateStore).saveLoginChallenge(anyString(), eq(accountId), eq(Duration.ofMinutes(5)));
+		verifyNoInteractions(refreshSessionService);
+
+		String rawChallenge = pending.challenge().challengeToken();
+		String challengeHash = TokenHashUtils.sha256Hex(rawChallenge);
+		when(twoFactorStateStore.findLoginChallengeAccountId(challengeHash)).thenReturn(Optional.of(accountId));
+		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(twoFactorAccount));
+		when(totpSecretCipher.decrypt("v1:enc-secret")).thenReturn("JBSWY3DPEHPK3PXP");
+
+		// Attempts 1..4 return TOTP_INVALID without cancelling challenge; 5th cancels challenge and records failure.
+		when(totpService.verifyCode("JBSWY3DPEHPK3PXP", "999999", NOW)).thenReturn(false);
+		when(twoFactorStateStore.incrementLoginChallengeFailures(challengeHash)).thenReturn(1L, 5L);
+
+		assertThatThrownBy(() -> authService.verifyTwoFactor(new VerifyTwoFactorRequest(rawChallenge, "999999"),
+				ClientMetadata.empty()))
+			.isInstanceOf(AppException.class)
+			.extracting("errorCode")
+			.isEqualTo(AuthErrorCode.TOTP_INVALID);
+		verify(twoFactorStateStore, never()).consumeLoginChallenge(challengeHash);
+
+		assertThatThrownBy(() -> authService.verifyTwoFactor(new VerifyTwoFactorRequest(rawChallenge, "999999"),
+				ClientMetadata.empty()))
+			.isInstanceOf(AppException.class)
+			.extracting("errorCode")
+			.isEqualTo(AuthErrorCode.CHALLENGE_EXPIRED);
+		verify(twoFactorStateStore).consumeLoginChallenge(challengeHash);
+		verify(userAccountService).recordFailedLoginAttempt(accountId);
+
+		// Valid TOTP consumes challenge once and delegates session issuance.
+		SessionTokenPair expectedSession = new SessionTokenPair(
+				new SessionResponse("access-jwt", "Bearer", 900L, Role.ADMIN), "refresh-jwt");
+		when(totpService.verifyCode("JBSWY3DPEHPK3PXP", "123456", NOW)).thenReturn(true);
+		when(twoFactorStateStore.consumeLoginChallenge(challengeHash)).thenReturn(true);
+		when(refreshSessionService.issueNewSession(twoFactorAccount, ClientMetadata.empty())).thenReturn(expectedSession);
+
+		assertThat(authService.verifyTwoFactor(new VerifyTwoFactorRequest(rawChallenge, "123456"),
+				ClientMetadata.empty()))
+			.isEqualTo(expectedSession);
 	}
 
 }

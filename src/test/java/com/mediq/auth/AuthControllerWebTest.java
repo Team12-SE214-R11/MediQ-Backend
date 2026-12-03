@@ -19,14 +19,20 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.mediq.auth.AuthService.ClientMetadata;
+import com.mediq.auth.AuthService.LoginOutcome;
 import com.mediq.auth.AuthService.SessionTokenPair;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
+import com.mediq.auth.dto.PendingTwoFactorResponse;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
+import com.mediq.auth.dto.TwoFactorAction;
+import com.mediq.auth.dto.TwoFactorRequest;
+import com.mediq.auth.dto.TwoFactorResponse;
+import com.mediq.auth.dto.VerifyTwoFactorRequest;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.MessageResponse;
@@ -133,8 +139,9 @@ class AuthControllerWebTest {
 
 	@Test
 	void loginReturnsSessionJsonAndHttpOnlyRefreshCookieWithoutBodyRefreshToken() throws Exception {
-		when(authService.login(any(LoginRequest.class), any(ClientMetadata.class))).thenReturn(new SessionTokenPair(
-				new SessionResponse("access-token-jwt", "Bearer", 900L, Role.NORMAL_USER), "refresh-token-jwt"));
+		when(authService.login(any(LoginRequest.class), any(ClientMetadata.class)))
+			.thenReturn(new LoginOutcome.Authenticated(new SessionTokenPair(
+					new SessionResponse("access-token-jwt", "Bearer", 900L, Role.NORMAL_USER), "refresh-token-jwt")));
 
 		mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
 				{ "email": "  duy@example.com ", "password": "MediQ2026!" }
@@ -152,6 +159,68 @@ class AuthControllerWebTest {
 			.andExpect(jsonPath("$.refreshToken").doesNotExist());
 
 		verify(authService).login(eq(new LoginRequest("duy@example.com", "MediQ2026!")), any(ClientMetadata.class));
+	}
+
+	@Test
+	void loginWithTwoFactorReturnsChallengeWithoutCookieAndVerifyTwoFactorIssuesSessionCookie() throws Exception {
+		when(authService.login(any(LoginRequest.class), any(ClientMetadata.class)))
+			.thenReturn(new LoginOutcome.TwoFactorRequired(new PendingTwoFactorResponse(true, "challenge-123", 300L)));
+
+		mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "email": "admin@mediq.health", "password": "MediQ2026!" }
+				"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+			.andExpect(jsonPath("$.requiresTwoFactor").value(true))
+			.andExpect(jsonPath("$.challengeToken").value("challenge-123"))
+			.andExpect(jsonPath("$.expiresIn").value(300));
+
+		mvc.perform(post("/api/v1/auth/2fa/verify").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "challengeToken": "challenge-123", "totpCode": "12345" }
+				"""))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors[?(@.field=='totpCode')].code", hasItem("INVALID_FORMAT")));
+
+		when(authService.verifyTwoFactor(eq(new VerifyTwoFactorRequest("challenge-123", "012345")),
+				any(ClientMetadata.class)))
+			.thenReturn(new SessionTokenPair(new SessionResponse("admin-at", "Bearer", 900L, Role.ADMIN), "admin-rt"));
+
+		mvc.perform(post("/api/v1/auth/2fa/verify").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "challengeToken": "  challenge-123 ", "totpCode": "012345" }
+				"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refreshToken=admin-rt")))
+			.andExpect(jsonPath("$.accessToken").value("admin-at"))
+			.andExpect(jsonPath("$.role").value("ADMIN"));
+	}
+
+	@Test
+	void manageTwoFactorRequiresAuthAndOmitsNullFieldsPerOpenApiVariant() throws Exception {
+		mvc.perform(put("/api/v1/auth/2fa").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "action": "SETUP" }
+				"""))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+
+		UUID userId = UUID.randomUUID();
+		when(authService.manageTwoFactor(userId, new TwoFactorRequest(TwoFactorAction.SETUP, null, null)))
+			.thenReturn(new TwoFactorResponse(TwoFactorAction.SETUP, false, "JBSWY3DPEHPK3PXP",
+					"otpauth://totp/MediQ:u1?secret=JBSWY3DPEHPK3PXP", null));
+
+		mvc.perform(put("/api/v1/auth/2fa").with(accessJwt(userId, "NORMAL_USER"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "action": "SETUP" }
+					"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(jsonPath("$.action").value("SETUP"))
+			.andExpect(jsonPath("$.twoFactorEnabled").value(false))
+			.andExpect(jsonPath("$.secret").value("JBSWY3DPEHPK3PXP"))
+			.andExpect(jsonPath("$.otpauthUri").exists())
+			.andExpect(jsonPath("$.message").doesNotExist());
 	}
 
 	@Test

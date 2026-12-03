@@ -3,6 +3,7 @@ package com.mediq.auth;
 import java.util.UUID;
 
 import com.mediq.auth.AuthService.ClientMetadata;
+import com.mediq.auth.AuthService.LoginOutcome;
 import com.mediq.auth.AuthService.SessionTokenPair;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
@@ -12,7 +13,10 @@ import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
 import com.mediq.auth.dto.ResetPasswordRequest;
 import com.mediq.auth.dto.SessionResponse;
+import com.mediq.auth.dto.TwoFactorRequest;
+import com.mediq.auth.dto.TwoFactorResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
+import com.mediq.auth.dto.VerifyTwoFactorRequest;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.MessageResponse;
@@ -67,10 +71,27 @@ public class AuthController {
 	}
 
 	@PostMapping("/login")
-	public ResponseEntity<SessionResponse> login(@Valid @RequestBody LoginRequest request,
+	public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
+		LoginOutcome outcome = authService.login(request, clientMetadata(httpRequest));
+		return switch (outcome) {
+			case LoginOutcome.Authenticated authenticated -> sessionResponse(authenticated.session());
+			case LoginOutcome.TwoFactorRequired twoFactorRequired ->
+				ResponseEntity.ok().cacheControl(NO_STORE).body(twoFactorRequired.challenge());
+		};
+	}
+
+	@PostMapping("/2fa/verify")
+	public ResponseEntity<SessionResponse> verifyTwoFactor(@Valid @RequestBody VerifyTwoFactorRequest request,
 			HttpServletRequest httpRequest) {
-		SessionTokenPair session = authService.login(request, clientMetadata(httpRequest));
-		return sessionResponse(session);
+		return sessionResponse(authService.verifyTwoFactor(request, clientMetadata(httpRequest)));
+	}
+
+	@PutMapping("/2fa")
+	public ResponseEntity<TwoFactorResponse> manageTwoFactor(@AuthenticationPrincipal Jwt jwt,
+			@Valid @RequestBody TwoFactorRequest request) {
+		return ResponseEntity.ok()
+			.cacheControl(NO_STORE)
+			.body(authService.manageTwoFactor(UUID.fromString(jwt.getSubject()), request));
 	}
 
 	@PostMapping("/refresh")

@@ -81,8 +81,8 @@ class RefreshSessionServiceTest {
 						NOW.plus(Duration.ofDays(7))));
 		when(refreshTokenRepository.findByTokenHash(oldHash)).thenReturn(Optional.of(stored));
 		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(new AccountCredentialView(
-				accountId, "u@example.test", "User", Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, "hash",
-				(short) 0, null, null, null)));
+				accountId, "u@example.test", "user1", "User", Role.NORMAL_USER, AccountStatus.ACTIVE, true, false,
+				null, "hash", (short) 0, null, null, null)));
 		when(refreshTokenRepository.markRevokedIfActive(oldId, NOW)).thenReturn(1);
 		when(jwtTokenProvider.issueAccessToken(accountId, Role.NORMAL_USER, "ACTIVE"))
 			.thenReturn(new IssuedAccessToken("new-access-jwt", "jti-1", accountId, Role.NORMAL_USER, "ACTIVE", NOW,

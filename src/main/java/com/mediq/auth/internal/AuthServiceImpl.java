@@ -3,7 +3,9 @@ package com.mediq.auth.internal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -16,6 +18,7 @@ import com.mediq.auth.EmailVerificationTokenRepository;
 import com.mediq.auth.PasswordResetToken;
 import com.mediq.auth.PasswordResetTokenRepository;
 import com.mediq.auth.ResendVerificationRateLimiter;
+import com.mediq.auth.TwoFactorStateStore;
 import com.mediq.auth.dto.ChangePasswordRequest;
 import com.mediq.auth.dto.ForgotPasswordRequest;
 import com.mediq.auth.dto.LoginRequest;
@@ -23,10 +26,14 @@ import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
 import com.mediq.auth.dto.ResetPasswordRequest;
+import com.mediq.auth.dto.TwoFactorRequest;
+import com.mediq.auth.dto.TwoFactorResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
+import com.mediq.auth.dto.VerifyTwoFactorRequest;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.FieldErrorCode;
+import com.mediq.common.api.FieldErrorItem;
 import com.mediq.common.api.MessageResponse;
 import com.mediq.common.mail.EmailOutboxService;
 import com.mediq.security.Role;
@@ -46,6 +53,9 @@ public class AuthServiceImpl implements AuthService {
 
 	static final Duration VERIFICATION_TOKEN_TTL = Duration.ofHours(24);
 	static final Duration PASSWORD_RESET_TOKEN_TTL = Duration.ofMinutes(10);
+	static final Duration TWO_FACTOR_SETUP_TTL = Duration.ofMinutes(10);
+	static final Duration TWO_FACTOR_CHALLENGE_TTL = Duration.ofMinutes(5);
+	static final long MAX_TWO_FACTOR_CHALLENGE_ATTEMPTS = 5L;
 
 	private final UserAccountService userAccountService;
 	private final EmailVerificationTokenRepository verificationTokenRepository;
@@ -53,6 +63,9 @@ public class AuthServiceImpl implements AuthService {
 	private final RefreshSessionService refreshSessionService;
 	private final EmailOutboxService emailOutboxService;
 	private final ResendVerificationRateLimiter resendRateLimiter;
+	private final TotpService totpService;
+	private final TotpSecretCipher totpSecretCipher;
+	private final TwoFactorStateStore twoFactorStateStore;
 	private final PasswordEncoder passwordEncoder;
 	private final Clock clock;
 
@@ -60,6 +73,7 @@ public class AuthServiceImpl implements AuthService {
 			EmailVerificationTokenRepository verificationTokenRepository,
 			PasswordResetTokenRepository passwordResetTokenRepository, RefreshSessionService refreshSessionService,
 			EmailOutboxService emailOutboxService, ResendVerificationRateLimiter resendRateLimiter,
+			TotpService totpService, TotpSecretCipher totpSecretCipher, TwoFactorStateStore twoFactorStateStore,
 			PasswordEncoder passwordEncoder, Clock clock) {
 		this.userAccountService = userAccountService;
 		this.verificationTokenRepository = verificationTokenRepository;
@@ -67,6 +81,9 @@ public class AuthServiceImpl implements AuthService {
 		this.refreshSessionService = refreshSessionService;
 		this.emailOutboxService = emailOutboxService;
 		this.resendRateLimiter = resendRateLimiter;
+		this.totpService = totpService;
+		this.totpSecretCipher = totpSecretCipher;
+		this.twoFactorStateStore = twoFactorStateStore;
 		this.passwordEncoder = passwordEncoder;
 		this.clock = clock;
 	}
@@ -166,7 +183,7 @@ public class AuthServiceImpl implements AuthService {
 	}
 
 	@Override
-	public SessionTokenPair login(LoginRequest request, ClientMetadata metadata) {
+	public LoginOutcome login(LoginRequest request, ClientMetadata metadata) {
 		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
 		AccountCredentialView account = userAccountService.findCredentialsByEmail(normalizedEmail)
 			.orElseThrow(() -> new AppException(AuthErrorCode.INVALID_CREDENTIALS));
@@ -194,11 +211,15 @@ public class AuthServiceImpl implements AuthService {
 		}
 
 		if (account.twoFactorEnabled()) {
-			// Extension point for Phase 4 (UC-AUTH-007.2): 2FA accounts and ADMIN will return a 5-minute challenge token.
-			throw new IllegalStateException("Two-factor login challenge is not implemented yet");
+			// Issue a 5-minute single-use challenge instead of session tokens (UC-AUTH-003 step 6, SD-AUTH-03).
+			String rawChallenge = TokenHashUtils.generateOneTimeToken();
+			twoFactorStateStore.saveLoginChallenge(TokenHashUtils.sha256Hex(rawChallenge), account.id(),
+					TWO_FACTOR_CHALLENGE_TTL);
+			return new LoginOutcome.TwoFactorRequired(
+					AuthMapper.toPendingTwoFactorResponse(rawChallenge, TWO_FACTOR_CHALLENGE_TTL.toSeconds()));
 		}
 
-		return refreshSessionService.issueNewSession(account, metadata);
+		return new LoginOutcome.Authenticated(refreshSessionService.issueNewSession(account, metadata));
 	}
 
 	@Override
@@ -288,6 +309,142 @@ public class AuthServiceImpl implements AuthService {
 		userAccountService.updatePasswordHash(accountId, passwordEncoder.encode(request.newPassword()), false);
 		// Preserve the active session family while forcing all other sessions to re-authenticate (SD-AUTH-06).
 		refreshSessionService.revokeOtherFamilies(accountId, currentFamilyId, now);
+	}
+
+	@Override
+	@Transactional
+	public TwoFactorResponse manageTwoFactor(UUID accountId, TwoFactorRequest request) {
+		AccountCredentialView account = userAccountService.findCredentialsById(accountId).orElse(null);
+		if (account == null || account.status() != AccountStatus.ACTIVE || !account.emailVerified()) {
+			throw new AppException(CommonErrorCode.TOKEN_REVOKED);
+		}
+
+		return switch (request.action()) {
+			case SETUP -> setupTwoFactor(account);
+			case ENABLE -> enableTwoFactor(account, request);
+			case DISABLE -> disableTwoFactor(account, request);
+		};
+	}
+
+	@Override
+	public SessionTokenPair verifyTwoFactor(VerifyTwoFactorRequest request, ClientMetadata metadata) {
+		String challengeHash = TokenHashUtils.sha256Hex(request.challengeToken());
+		UUID accountId = twoFactorStateStore.findLoginChallengeAccountId(challengeHash)
+			.orElseThrow(() -> new AppException(AuthErrorCode.CHALLENGE_EXPIRED));
+
+		AccountCredentialView account = userAccountService.findCredentialsById(accountId).orElse(null);
+		if (account == null || account.status() == AccountStatus.DELETED || !account.emailVerified()) {
+			twoFactorStateStore.consumeLoginChallenge(challengeHash);
+			throw new AppException(AuthErrorCode.CHALLENGE_EXPIRED);
+		}
+		if (account.status() == AccountStatus.SUSPENDED) {
+			throw suspendedException(account.suspendedUntil());
+		}
+
+		Instant now = clock.instant();
+		if (account.lockedUntil() != null && account.lockedUntil().isAfter(now)) {
+			throw lockedException(account.lockedUntil());
+		}
+		if (!account.twoFactorEnabled() || account.totpSecret() == null) {
+			twoFactorStateStore.consumeLoginChallenge(challengeHash);
+			throw new AppException(AuthErrorCode.CHALLENGE_EXPIRED);
+		}
+
+		String plainSecret = totpSecretCipher.decrypt(account.totpSecret());
+		if (!totpService.verifyCode(plainSecret, request.totpCode(), now)) {
+			long failures = twoFactorStateStore.incrementLoginChallengeFailures(challengeHash);
+			if (failures >= MAX_TWO_FACTOR_CHALLENGE_ATTEMPTS) {
+				// Cancel challenge after 5 failed TOTP attempts and feed into global login lockout (NFR-04.3, SD-AUTH-03).
+				twoFactorStateStore.consumeLoginChallenge(challengeHash);
+				userAccountService.recordFailedLoginAttempt(account.id());
+				throw new AppException(AuthErrorCode.CHALLENGE_EXPIRED);
+			}
+			throw new AppException(AuthErrorCode.TOTP_INVALID);
+		}
+
+		if (!twoFactorStateStore.consumeLoginChallenge(challengeHash)) {
+			throw new AppException(AuthErrorCode.CHALLENGE_EXPIRED);
+		}
+		return refreshSessionService.issueNewSession(account, metadata);
+	}
+
+	private TwoFactorResponse setupTwoFactor(AccountCredentialView account) {
+		if (account.twoFactorEnabled()) {
+			// Never expose an already active TOTP secret via SETUP (API-AUTH-09).
+			return AuthMapper.toTwoFactorAlreadyEnabledResponse();
+		}
+		String base32Secret = totpService.generateSecret();
+		twoFactorStateStore.savePendingSetupSecret(account.id(), totpSecretCipher.encrypt(base32Secret),
+				TWO_FACTOR_SETUP_TTL);
+		String otpauthUri = totpService.buildOtpAuthUri(account.username(), base32Secret);
+		return AuthMapper.toTwoFactorSetupResponse(base32Secret, otpauthUri);
+	}
+
+	private TwoFactorResponse enableTwoFactor(AccountCredentialView account, TwoFactorRequest request) {
+		validatePasswordAndTotpFields(request);
+		verifyCurrentPasswordForTwoFactor(request.currentPassword(), account.passwordHash());
+
+		String encryptedSecret = twoFactorStateStore.findPendingSetupSecret(account.id())
+			.orElseThrow(() -> new AppException(AuthErrorCode.TOTP_INVALID));
+		String plainSecret = totpSecretCipher.decrypt(encryptedSecret);
+		if (!totpService.verifyCode(plainSecret, request.totpCode(), clock.instant())) {
+			throw new AppException(AuthErrorCode.TOTP_INVALID);
+		}
+
+		userAccountService.enableTwoFactor(account.id(), encryptedSecret);
+		twoFactorStateStore.clearPendingSetupSecret(account.id());
+		return AuthMapper.toTwoFactorEnabledResponse();
+	}
+
+	private TwoFactorResponse disableTwoFactor(AccountCredentialView account, TwoFactorRequest request) {
+		// ADMIN accounts must always enforce 2FA and cannot disable it (BR-02, UC-AUTH-007.1).
+		if (account.role() == Role.ADMIN) {
+			throw new AppException(CommonErrorCode.ROLE_NOT_ALLOWED);
+		}
+		validatePasswordAndTotpFields(request);
+		verifyCurrentPasswordForTwoFactor(request.currentPassword(), account.passwordHash());
+
+		if (!account.twoFactorEnabled() || account.totpSecret() == null) {
+			throw new AppException(AuthErrorCode.TOTP_INVALID);
+		}
+		String plainSecret = totpSecretCipher.decrypt(account.totpSecret());
+		if (!totpService.verifyCode(plainSecret, request.totpCode(), clock.instant())) {
+			throw new AppException(AuthErrorCode.TOTP_INVALID);
+		}
+
+		userAccountService.disableTwoFactor(account.id());
+		return AuthMapper.toTwoFactorDisabledResponse();
+	}
+
+	private void verifyCurrentPasswordForTwoFactor(String currentPassword, String passwordHash) {
+		if (!passwordEncoder.matches(currentPassword, passwordHash)) {
+			throw new AppException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
+	}
+
+	private static void validatePasswordAndTotpFields(TwoFactorRequest request) {
+		List<FieldErrorItem> errors = new ArrayList<>();
+		if (request.currentPassword() == null) {
+			errors.add(FieldErrorItem.of("currentPassword", FieldErrorCode.REQUIRED));
+		}
+		else if (request.currentPassword().isBlank()) {
+			errors.add(FieldErrorItem.of("currentPassword", FieldErrorCode.BLANK));
+		}
+
+		if (request.totpCode() == null) {
+			errors.add(FieldErrorItem.of("totpCode", FieldErrorCode.REQUIRED));
+		}
+		else if (request.totpCode().isBlank()) {
+			errors.add(FieldErrorItem.of("totpCode", FieldErrorCode.BLANK));
+		}
+		else if (!request.totpCode().matches("^[0-9]{6}$")) {
+			errors.add(new FieldErrorItem("totpCode", FieldErrorCode.INVALID_FORMAT,
+					"Mã TOTP phải gồm đúng 6 chữ số."));
+		}
+
+		if (!errors.isEmpty()) {
+			throw AppException.validation(errors);
+		}
 	}
 
 	private void issueAndEnqueueVerification(AccountAuthView account) {
