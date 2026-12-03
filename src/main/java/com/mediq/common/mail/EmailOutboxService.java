@@ -29,6 +29,7 @@ public class EmailOutboxService {
 
 	private static final Logger log = LoggerFactory.getLogger(EmailOutboxService.class);
 	private static final Duration BASE_RETRY_DELAY = Duration.ofSeconds(30);
+	private static final Duration DISPATCH_LEASE = Duration.ofMinutes(2);
 
 	private final EmailOutboxRepository repository;
 	private final MailAdapter mailAdapter;
@@ -86,19 +87,10 @@ public class EmailOutboxService {
 		return processed;
 	}
 
+	/** Atomically claims a due {@code PENDING} row and dispatches its email outside database transactions. */
 	public boolean dispatchSingle(UUID outboxId) {
-		EmailOutbox entry = repository.findById(outboxId).orElse(null);
-		if (entry == null || entry.getStatus() != EmailOutboxStatus.PENDING) {
-			return false;
-		}
-		Instant now = clock.instant();
-		if (!entry.getExpiresAt().isAfter(now)) {
-			requiresNewTx.executeWithoutResult(status -> repository.findById(outboxId).ifPresent(target -> {
-				if (target.getStatus() == EmailOutboxStatus.PENDING) {
-					target.markExpired("Link expired before email delivery");
-					repository.save(target);
-				}
-			}));
+		EmailOutbox entry = claimPendingEntry(outboxId);
+		if (entry == null) {
 			return false;
 		}
 
@@ -128,6 +120,26 @@ public class EmailOutboxService {
 			}));
 			return false;
 		}
+	}
+
+	/** Claims one due {@code PENDING} row atomically via a short lease so overlapping dispatchers cannot double-send. */
+	private EmailOutbox claimPendingEntry(UUID outboxId) {
+		return requiresNewTx.execute(status -> {
+			Instant now = clock.instant();
+			if (repository.claimPendingDispatch(outboxId, now, now.plus(DISPATCH_LEASE)) != 1) {
+				return null;
+			}
+			EmailOutbox entry = repository.findById(outboxId).orElse(null);
+			if (entry == null || entry.getStatus() != EmailOutboxStatus.PENDING) {
+				return null;
+			}
+			if (!entry.getExpiresAt().isAfter(now)) {
+				entry.markExpired("Link expired before email delivery");
+				repository.save(entry);
+				return null;
+			}
+			return entry;
+		});
 	}
 
 	private static String urlEncode(String raw) {

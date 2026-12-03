@@ -90,6 +90,7 @@ class EmailOutboxServiceTest {
 						"token", "abc"),
 				NOW, NOW.plus(Duration.ofHours(24)));
 		ReflectionTestUtils.setField(entry, "id", outboxId);
+		when(repository.claimPendingDispatch(eq(outboxId), eq(NOW), eq(NOW.plus(Duration.ofMinutes(2))))).thenReturn(1);
 		when(repository.findById(outboxId)).thenReturn(Optional.of(entry));
 
 		boolean sent = service.dispatchSingle(outboxId);
@@ -118,6 +119,7 @@ class EmailOutboxServiceTest {
 						"abc"),
 				NOW.minus(Duration.ofHours(25)), NOW);
 		ReflectionTestUtils.setField(entry, "id", outboxId);
+		when(repository.claimPendingDispatch(eq(outboxId), eq(NOW), eq(NOW.plus(Duration.ofMinutes(2))))).thenReturn(1);
 		when(repository.findById(outboxId)).thenReturn(Optional.of(entry));
 
 		boolean sent = service.dispatchSingle(outboxId);
@@ -129,6 +131,19 @@ class EmailOutboxServiceTest {
 	}
 
 	@Test
+	void dispatchSingleSkipsWhenAnotherDispatcherAlreadyClaimedRow() {
+		when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+		UUID outboxId = UUID.randomUUID();
+		when(repository.claimPendingDispatch(eq(outboxId), eq(NOW), eq(NOW.plus(Duration.ofMinutes(2))))).thenReturn(0);
+
+		boolean sent = service.dispatchSingle(outboxId);
+
+		assertThat(sent).isFalse();
+		verify(repository, never()).findById(any());
+		verify(mailAdapter, never()).send(anyString(), anyString(), anyString(), anyString());
+	}
+
+	@Test
 	void dispatchSingleSchedulesRetryAndMarksFailedAtMaxAttempts() {
 		when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 		UUID outboxId = UUID.randomUUID();
@@ -137,6 +152,7 @@ class EmailOutboxServiceTest {
 						"abc"),
 				NOW, NOW.plus(Duration.ofHours(24)));
 		ReflectionTestUtils.setField(entry, "id", outboxId);
+		when(repository.claimPendingDispatch(eq(outboxId), eq(NOW), eq(NOW.plus(Duration.ofMinutes(2))))).thenReturn(1);
 		when(repository.findById(outboxId)).thenReturn(Optional.of(entry));
 		doThrow(new MailSendException("SMTP down")).when(mailAdapter).send(anyString(), anyString(), anyString(),
 				anyString());
