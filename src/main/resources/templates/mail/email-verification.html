@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Xác minh địa chỉ email - MediQ</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1f5f9;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#ffffff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;">
+          <tr>
+            <td style="background-color:#0b2545;padding:24px 32px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td>
+                    <span style="display:inline-block;font-size:22px;font-weight:700;letter-spacing:-0.3px;color:#ffffff;">MediQ</span>
+                    <span style="display:block;margin-top:4px;font-size:13px;color:#bfdbfe;">Mạng xã hội Hỏi &amp; Đáp Y tế đáng tin cậy</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <h1 style="margin:0 0 16px;font-size:20px;line-height:28px;font-weight:700;color:#0b2545;">
+                Xác minh địa chỉ email của bạn
+              </h1>
+              <p style="margin:0 0 14px;font-size:15px;line-height:24px;color:#334155;">
+                Xin chào <strong>{{displayName}}</strong>,
+              </p>
+              <p style="margin:0 0 24px;font-size:15px;line-height:24px;color:#334155;">
+                Cảm ơn bạn đã đăng ký tài khoản tại <strong>MediQ</strong>. Vui lòng nhấn vào nút bên dưới để hoàn tất xác minh địa chỉ email của bạn. Liên kết có hiệu lực trong vòng <strong>24 giờ</strong>.
+              </p>
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px;">
+                <tr>
+                  <td align="center" style="border-radius:8px;background-color:#1d4ed8;">
+                    <a href="{{actionUrl}}" target="_blank" style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:8px;">
+                      Xác minh địa chỉ email
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              <div style="margin:0 0 20px;padding:14px 16px;background-color:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">
+                <p style="margin:0 0 6px;font-size:13px;font-weight:600;color:#0b2545;">
+                  Hoặc nhập mã xác minh thủ công:
+                </p>
+                <p style="margin:0;font-family:Consolas,Monaco,'Courier New',monospace;font-size:14px;line-height:20px;color:#1d4ed8;word-break:break-all;">
+                  {{token}}
+                </p>
+              </div>
+              <p style="margin:0 0 14px;font-size:13px;line-height:20px;color:#64748b;word-break:break-all;">
+                Nếu nút bấm không hoạt động, hãy sao chép và mở liên kết sau trên trình duyệt:<br>
+                <a href="{{actionUrl}}" target="_blank" style="color:#1d4ed8;text-decoration:underline;">{{actionUrl}}</a>
+              </p>
+              <hr style="margin:24px 0;border:none;border-top:1px solid #e2e8f0;">
+              <p style="margin:0;font-size:13px;line-height:20px;color:#64748b;">
+                Nếu bạn không thực hiện đăng ký tài khoản MediQ, vui lòng bỏ qua email này.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f8fafc;padding:16px 32px;border-top:1px solid #e2e8f0;text-align:center;">
+              <p style="margin:0;font-size:12px;line-height:18px;color:#94a3b8;">
+                Email được gửi tự động từ hệ thống MediQ. Vui lòng không trả lời email này.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
