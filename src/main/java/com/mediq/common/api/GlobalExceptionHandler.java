@@ -16,6 +16,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -119,12 +121,19 @@ public class GlobalExceptionHandler {
 		return respond(ErrorResponse.of(CommonErrorCode.INTERNAL_ERROR));
 	}
 
+	@ExceptionHandler(AccessDeniedException.class)
+	ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException exception) {
+		return respond(ErrorResponse.of(CommonErrorCode.ROLE_NOT_ALLOWED));
+	}
+
+	@ExceptionHandler(AuthenticationException.class)
+	ResponseEntity<ErrorResponse> handleAuthenticationException(AuthenticationException exception) {
+		return respond(ErrorResponse.of(CommonErrorCode.UNAUTHENTICATED));
+	}
+
 	/**
 	 * Fallback. Remaining Spring MVC client errors (unsupported Content-Type, missing header, ...) are reported as 400;
 	 * everything else is a 500 whose cause is logged but never returned to the client.
-	 *
-	 * <p>Whoever adds Spring Security must handle {@code AccessDeniedException} (403 ROLE_NOT_ALLOWED) and
-	 * {@code AuthenticationException} explicitly, otherwise method security failures end up here as 500.
 	 */
 	@ExceptionHandler(Exception.class)
 	ResponseEntity<ErrorResponse> handleUnexpected(Exception exception, HttpServletRequest request) {

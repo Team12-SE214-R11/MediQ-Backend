@@ -130,6 +130,7 @@ Also confirm, when relevant:
 
 - **Layered, package-by-feature architecture**: Controller → Service → Repository inside each module; modules depend one way only. Details in `agent-docs/code_conventions.md`.
 - **DTOs & Entity Protection**: use Java `record` DTOs; never expose JPA entities from controllers.
+- **Response Shapes (SRS 3.1.4)**: return domain DTOs directly without a `{success, data}` wrapper, use `204 No Content` when there is no payload (e.g. deletes), use `PaginationResponse` / `CursorPaginationResponse` for lists, and only use `common.api.MessageResponse` when the OpenAPI contract explicitly specifies it (currently only 4 endpoints in `auth.yaml`).
 - **Validation**: `jakarta.validation` on every request DTO, limits per NFR-06.13.
 - **Centralized errors**: throw `AppException` with a code listed in `ERROR_CODES.md`; `GlobalExceptionHandler` formats the response.
 - **Privacy & security**: no real personal data, no credentials in code (NFR-04.10), no sensitive values in logs.

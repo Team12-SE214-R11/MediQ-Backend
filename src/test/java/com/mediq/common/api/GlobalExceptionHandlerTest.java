@@ -34,6 +34,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -52,6 +53,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
 
 @WebMvcTest(controllers = GlobalExceptionHandlerTest.ProbeController.class)
+@AutoConfigureMockMvc(addFilters = false)
 @ExtendWith(OutputCaptureExtension.class)
 @Import(GlobalExceptionHandlerTest.ProbeController.class)
 class GlobalExceptionHandlerTest {
@@ -60,7 +62,7 @@ class GlobalExceptionHandlerTest {
 	private MockMvc mvc;
 
 	private ResultActions postBody(String json) throws Exception {
-		return mvc.perform(post("/probe/body").contentType(MediaType.APPLICATION_JSON).content(json));
+		return mvc.perform(post("/api/v1/probe/body").contentType(MediaType.APPLICATION_JSON).content(json));
 	}
 
 	private static ResultActions expectError(ResultActions result, int httpStatus, String code) throws Exception {
@@ -84,20 +86,20 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void businessErrorKeepsNullFields() throws Exception {
-		expectError(mvc.perform(get("/probe/not-found")), 404, "NOT_FOUND")
+		expectError(mvc.perform(get("/api/v1/probe/not-found")), 404, "NOT_FOUND")
 			.andExpect(content().string(containsString("\"errors\":null")))
 			.andExpect(content().string(containsString("\"details\":null")));
 	}
 
 	@Test
 	void businessErrorCarriesDetailsIncludingNullValues() throws Exception {
-		expectError(mvc.perform(get("/probe/suspended")), 403, "ACCOUNT_SUSPENDED")
+		expectError(mvc.perform(get("/api/v1/probe/suspended")), 403, "ACCOUNT_SUSPENDED")
 			.andExpect(content().string(containsString("\"details\":{\"suspendedUntil\":null}")));
 	}
 
 	@Test
 	void serviceValidationErrorUsesTheGivenFieldCode() throws Exception {
-		expectFieldError(mvc.perform(get("/probe/password")), "password", "PASSWORD_POLICY_VIOLATION");
+		expectFieldError(mvc.perform(get("/api/v1/probe/password")), "password", "PASSWORD_POLICY_VIOLATION");
 	}
 
 	// --- request body --------------------------------------------------------------------------------------------
@@ -162,19 +164,19 @@ class GlobalExceptionHandlerTest {
 	void brokenOrMissingBodyIsMalformed() throws Exception {
 		expectError(postBody("{\"title\":"), 400, "MALFORMED_REQUEST");
 		expectError(postBody("[]"), 400, "MALFORMED_REQUEST");
-		expectError(mvc.perform(post("/probe/body").contentType(MediaType.APPLICATION_JSON)), 400,
+		expectError(mvc.perform(post("/api/v1/probe/body").contentType(MediaType.APPLICATION_JSON)), 400,
 				"MALFORMED_REQUEST");
 	}
 
 	@Test
 	void unsupportedContentTypeIsMalformed() throws Exception {
-		expectError(mvc.perform(post("/probe/body").contentType(MediaType.TEXT_PLAIN).content("x")), 400,
+		expectError(mvc.perform(post("/api/v1/probe/body").contentType(MediaType.TEXT_PLAIN).content("x")), 400,
 				"MALFORMED_REQUEST");
 	}
 
 	@Test
 	void bodyAndParameterConstraintsTogetherAreReported() throws Exception {
-		expectFieldError(mvc.perform(post("/probe/body-and-param?size=1").contentType(MediaType.APPLICATION_JSON)
+		expectFieldError(mvc.perform(post("/api/v1/probe/body-and-param?size=1").contentType(MediaType.APPLICATION_JSON)
 			.content("""
 					{"kind":"A","tags":["x"]}""")), "title", "REQUIRED");
 	}
@@ -183,57 +185,57 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void parameterOutOfRangeUsesTheClientFacingName() throws Exception {
-		expectFieldError(mvc.perform(get("/probe/page?size=21")), "size", "OUT_OF_RANGE");
-		expectFieldError(mvc.perform(get("/probe/page?size=1&p=0")), "p", "OUT_OF_RANGE");
+		expectFieldError(mvc.perform(get("/api/v1/probe/page?size=21")), "size", "OUT_OF_RANGE");
+		expectFieldError(mvc.perform(get("/api/v1/probe/page?size=1&p=0")), "p", "OUT_OF_RANGE");
 	}
 
 	@Test
 	void malformedUuidIsAFieldError() throws Exception {
-		expectFieldError(mvc.perform(get("/probe/users/not-a-uuid")), "userId", "INVALID_FORMAT");
+		expectFieldError(mvc.perform(get("/api/v1/probe/users/not-a-uuid")), "userId", "INVALID_FORMAT");
 	}
 
 	@Test
 	void missingParameterIsRequired() throws Exception {
-		expectFieldError(mvc.perform(get("/probe/page")), "size", "REQUIRED");
+		expectFieldError(mvc.perform(get("/api/v1/probe/page")), "size", "REQUIRED");
 	}
 
 	@Test
 	void missingHeaderIsMalformed() throws Exception {
-		expectError(mvc.perform(get("/probe/header")), 400, "MALFORMED_REQUEST");
+		expectError(mvc.perform(get("/api/v1/probe/header")), 400, "MALFORMED_REQUEST");
 	}
 
 	@Test
 	void serviceLevelConstraintViolation() throws Exception {
-		expectFieldError(mvc.perform(get("/probe/violation")), "code", "INVALID_FORMAT");
+		expectFieldError(mvc.perform(get("/api/v1/probe/violation")), "code", "INVALID_FORMAT");
 	}
 
 	// --- uploads -------------------------------------------------------------------------------------------------
 
 	@Test
 	void missingFilePartIsRequired() throws Exception {
-		expectFieldError(mvc.perform(multipart("/probe/upload")), "file", "REQUIRED");
+		expectFieldError(mvc.perform(multipart("/api/v1/probe/upload")), "file", "REQUIRED");
 	}
 
 	@Test
 	void oversizedUpload() throws Exception {
-		expectFieldError(mvc.perform(get("/probe/too-large")), "file", "FILE_TOO_LARGE");
+		expectFieldError(mvc.perform(get("/api/v1/probe/too-large")), "file", "FILE_TOO_LARGE");
 	}
 
 	// --- routing and unexpected failures -------------------------------------------------------------------------
 
 	@Test
 	void unknownPath() throws Exception {
-		expectError(mvc.perform(get("/probe/does-not-exist")), 404, "NOT_FOUND");
+		expectError(mvc.perform(get("/api/v1/probe/does-not-exist")), 404, "NOT_FOUND");
 	}
 
 	@Test
 	void unsupportedMethodCountsAsAnUnknownRoute() throws Exception {
-		expectError(mvc.perform(post("/probe/not-found")), 404, "NOT_FOUND");
+		expectError(mvc.perform(post("/api/v1/probe/not-found")), 404, "NOT_FOUND");
 	}
 
 	@Test
 	void dataIntegrityViolationLeaksNeitherToTheClientNorToTheLog(CapturedOutput output) throws Exception {
-		expectError(mvc.perform(get("/probe/duplicate")), 500, "INTERNAL_ERROR")
+		expectError(mvc.perform(get("/api/v1/probe/duplicate")), 500, "INTERNAL_ERROR")
 			.andExpect(content().string(not(containsString("user1@example.test"))));
 
 		assertThat(output).contains("constraint: uq_accounts_email_active", "SQLState: 23505")
@@ -242,7 +244,7 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void unexpectedExceptionDoesNotLeakItsMessage() throws Exception {
-		expectError(mvc.perform(get("/probe/boom")), 500, "INTERNAL_ERROR")
+		expectError(mvc.perform(get("/api/v1/probe/boom")), 500, "INTERNAL_ERROR")
 			.andExpect(content().string(not(containsString("secret"))));
 	}
 

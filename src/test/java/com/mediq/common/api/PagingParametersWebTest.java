@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Checks the list parameters as a client sends them, through the real binding, validation and error handling. */
 @WebMvcTest(controllers = PagingParametersWebTest.ListController.class)
+@AutoConfigureMockMvc(addFilters = false)
 @Import(PagingParametersWebTest.ListController.class)
 class PagingParametersWebTest {
 
@@ -46,7 +48,7 @@ class PagingParametersWebTest {
 
 	@Test
 	void offsetDefaultsToTheFirstPageOfTwenty() throws Exception {
-		mvc.perform(get("/probe/offset"))
+		mvc.perform(get("/api/v1/probe/offset"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.page").value(1))
 			.andExpect(jsonPath("$.size").value(20));
@@ -54,30 +56,30 @@ class PagingParametersWebTest {
 
 	@Test
 	void offsetEchoesTheRequestedPage() throws Exception {
-		mvc.perform(get("/probe/offset?page=3&size=5"))
+		mvc.perform(get("/api/v1/probe/offset?page=3&size=5"))
 			.andExpect(content().json("""
 					{"items":["a","b"],"page":3,"size":5,"totalItems":41,"totalPages":9}""", JsonCompareMode.STRICT));
 	}
 
 	@Test
 	void offsetRejectsOutOfRangeValues() throws Exception {
-		rejected("/probe/offset?size=21", "size", "OUT_OF_RANGE");
-		rejected("/probe/offset?size=0", "size", "OUT_OF_RANGE");
-		rejected("/probe/offset?page=0", "page", "OUT_OF_RANGE");
-		rejected("/probe/offset?page=-1", "page", "OUT_OF_RANGE");
+		rejected("/api/v1/probe/offset?size=21", "size", "OUT_OF_RANGE");
+		rejected("/api/v1/probe/offset?size=0", "size", "OUT_OF_RANGE");
+		rejected("/api/v1/probe/offset?page=0", "page", "OUT_OF_RANGE");
+		rejected("/api/v1/probe/offset?page=-1", "page", "OUT_OF_RANGE");
 	}
 
 	@Test
 	void offsetRejectsValuesThatAreNotNumbers() throws Exception {
-		rejected("/probe/offset?size=abc", "size", "INVALID_FORMAT");
-		rejected("/probe/offset?page=1.5", "page", "INVALID_FORMAT");
+		rejected("/api/v1/probe/offset?size=abc", "size", "INVALID_FORMAT");
+		rejected("/api/v1/probe/offset?page=1.5", "page", "INVALID_FORMAT");
 	}
 
 	// --- cursor ----------------------------------------------------------------------------------------------------
 
 	@Test
 	void cursorFirstPageNeedsNoCursor() throws Exception {
-		mvc.perform(get("/probe/cursor?size=2"))
+		mvc.perform(get("/api/v1/probe/cursor?size=2"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items.length()").value(2))
 			.andExpect(jsonPath("$.size").value(2))
@@ -87,28 +89,28 @@ class PagingParametersWebTest {
 
 	@Test
 	void cursorBlankValueMeansTheFirstPage() throws Exception {
-		mvc.perform(get("/probe/cursor?cursor=&size=2")).andExpect(status().isOk());
+		mvc.perform(get("/api/v1/probe/cursor?cursor=&size=2")).andExpect(status().isOk());
 	}
 
 	@Test
 	void aReturnedCursorIsAcceptedBackAndRoundTrips() throws Exception {
 		String next = new Cursor(BASE, new UUID(0L, 7)).encode();
 
-		mvc.perform(get("/probe/cursor?size=2&cursor=" + next))
+		mvc.perform(get("/api/v1/probe/cursor?size=2&cursor=" + next))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items[0]").value("7/0"));
 	}
 
 	@Test
 	void cursorRejectsAMalformedCursorAndOutOfRangeSize() throws Exception {
-		rejected("/probe/cursor?cursor=garbage!", "cursor", "INVALID_FORMAT");
-		rejected("/probe/cursor?size=21", "size", "OUT_OF_RANGE");
-		rejected("/probe/cursor?size=0", "size", "OUT_OF_RANGE");
+		rejected("/api/v1/probe/cursor?cursor=garbage!", "cursor", "INVALID_FORMAT");
+		rejected("/api/v1/probe/cursor?size=21", "size", "OUT_OF_RANGE");
+		rejected("/api/v1/probe/cursor?size=0", "size", "OUT_OF_RANGE");
 	}
 
 	@Test
 	void theLastPageKeepsNullFieldsInTheJson() throws Exception {
-		mvc.perform(get("/probe/cursor?size=5"))
+		mvc.perform(get("/api/v1/probe/cursor?size=5"))
 			.andExpect(content().json("""
 					{"items":["start/0","start/1"],"size":5,"nextCursor":null,"hasMore":false,"totalItems":null}""",
 					JsonCompareMode.STRICT));
