@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -118,6 +119,20 @@ class JwtBlacklistFilterWebTest {
 		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + refreshToken))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+	}
+
+	@Test
+	void returnsJsonErrorEnvelopeWhenRedisThrowsDataAccessException() throws Exception {
+		UUID userId = UUID.randomUUID();
+		JwtTokenProvider.IssuedAccessToken issued = jwtTokenProvider.issueAccessToken(userId, Role.NORMAL_USER,
+				"ACTIVE");
+		when(tokenRevocationStore.isAccessTokenBlacklisted(issued.jti()))
+			.thenThrow(new RedisConnectionFailureException("Redis unreachable"));
+
+		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
+			.andExpect(status().isInternalServerError())
+			.andExpect(jsonPath("$.status").value(500))
+			.andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
 	}
 
 	@RestController

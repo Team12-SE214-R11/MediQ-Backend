@@ -3,6 +3,7 @@ package com.mediq.security;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -13,6 +14,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record SecurityProperties(Jwt jwt, Cookie cookie, Cors cors) {
 
 	private static final int MIN_HS256_SECRET_BYTES = 32;
+	private static final Set<String> SAMPLE_SECRETS = Set.of(
+			"local-dev-jwt-secret-change-before-production-0123456789abcdef",
+			"change-me");
 
 	public SecurityProperties {
 		if (jwt == null) {
@@ -20,6 +24,10 @@ public record SecurityProperties(Jwt jwt, Cookie cookie, Cors cors) {
 		}
 		if (cookie == null) {
 			cookie = new Cookie(false);
+		}
+		if (cookie.secure() && SAMPLE_SECRETS.contains(jwt.secret())) {
+			throw new IllegalArgumentException(
+					"MEDIQ_JWT_SECRET must not use the sample development secret when mediq.security.cookie.secure=true");
 		}
 		if (cors == null) {
 			cors = new Cors(List.of());

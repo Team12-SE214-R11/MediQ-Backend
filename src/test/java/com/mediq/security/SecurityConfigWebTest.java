@@ -22,6 +22,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -46,6 +47,9 @@ class SecurityConfigWebTest {
 
 	@Autowired
 	private Clock clock;
+
+	@MockitoBean
+	private TokenRevocationStore tokenRevocationStore;
 
 	@Test
 	void publicAuthAndImageRoutesDoNotRequireToken() throws Exception {
@@ -140,11 +144,32 @@ class SecurityConfigWebTest {
 			.andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
 	}
 
+	@Test
+	void publicAuthRefreshAndLoginIgnoreExpiredBearerTokenHeader() throws Exception {
+		Instant now = clock.instant();
+		JwtTokenProvider pastIssuer = new JwtTokenProvider(jwtEncoder,
+				new JwtConfig().jwtDecoder(new JwtConfig().jwtSigningKey(securityProperties),
+						Clock.fixed(now, ZoneOffset.UTC)),
+				securityProperties, Clock.fixed(now.minus(Duration.ofMinutes(16)), ZoneOffset.UTC));
+		String expiredToken = pastIssuer.issueAccessToken(UUID.randomUUID(), Role.NORMAL_USER, "ACTIVE").token();
+
+		mvc.perform(post("/api/v1/auth/refresh").header(HttpHeaders.ORIGIN, "http://localhost:5173")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredToken)).andExpect(status().isOk());
+
+		mvc.perform(post("/api/v1/auth/login").header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredToken))
+			.andExpect(status().isOk());
+	}
+
 	@RestController
 	static class ProbeController {
 
 		@PostMapping("/auth/login")
 		String login() {
+			return "ok";
+		}
+
+		@PostMapping("/auth/refresh")
+		String refresh() {
 			return "ok";
 		}
 

@@ -25,6 +25,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
@@ -43,6 +45,11 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 public class SecurityConfig {
 
 	private static final String AUTH_PREFIX = ApiWebConfig.API_PREFIX + "/auth";
+
+	static final String[] PUBLIC_AUTH_ANONYMOUS_ONLY_POST_ROUTES = { AUTH_PREFIX + "/register",
+			AUTH_PREFIX + "/verify-email", AUTH_PREFIX + "/resend-verification", AUTH_PREFIX + "/login",
+			AUTH_PREFIX + "/refresh", AUTH_PREFIX + "/forgot-password", AUTH_PREFIX + "/reset-password",
+			AUTH_PREFIX + "/2fa/verify", AUTH_PREFIX + "/passkey/login" };
 
 	static final String[] PUBLIC_AUTH_POST_ROUTES = { AUTH_PREFIX + "/register", AUTH_PREFIX + "/verify-email",
 			AUTH_PREFIX + "/resend-verification", AUTH_PREFIX + "/login", AUTH_PREFIX + "/refresh",
@@ -86,12 +93,11 @@ public class SecurityConfig {
 	}
 
 	@Bean
-	JwtBlacklistFilter jwtBlacklistFilter(ObjectProvider<TokenRevocationStore> revocationStoreProvider,
+	JwtBlacklistFilter jwtBlacklistFilter(TokenRevocationStore revocationStore,
 			ObjectProvider<AccountRevocationLookup> accountLookupProvider,
 			ObjectProvider<ErrorResponseWriter> writerProvider, JsonMapper jsonMapper) {
 		ErrorResponseWriter writer = writerProvider.getIfAvailable(() -> new ErrorResponseWriter(jsonMapper));
-		return new JwtBlacklistFilter(revocationStoreProvider.getIfAvailable(), accountLookupProvider.getIfAvailable(),
-				writer);
+		return new JwtBlacklistFilter(revocationStore, accountLookupProvider.getIfAvailable(), writer);
 	}
 
 	@Bean
@@ -134,8 +140,10 @@ public class SecurityConfig {
 
 		JwtDecoder jwtDecoder = jwtDecoderProvider.getIfAvailable();
 		if (jwtDecoder != null) {
+			BearerTokenResolver tokenResolver = bearerTokenResolver();
 			http.oauth2ResourceServer(oauth2 -> oauth2.authenticationEntryPoint(authenticationEntryPoint)
 				.accessDeniedHandler(accessDeniedHandler)
+				.bearerTokenResolver(tokenResolver)
 				.jwt(jwt -> {
 					jwt.decoder(jwtDecoder);
 					JwtAuthenticationConverter converter = jwtAuthConverterProvider.getIfAvailable();
@@ -146,6 +154,29 @@ public class SecurityConfig {
 		}
 
 		return http.build();
+	}
+
+	/**
+	 * Ignores stale {@code Authorization: Bearer ...} headers on strictly-public auth endpoints (for example
+	 * {@code /auth/refresh} when the frontend interceptor retries after receiving 401).
+	 */
+	private static BearerTokenResolver bearerTokenResolver() {
+		DefaultBearerTokenResolver delegate = new DefaultBearerTokenResolver();
+		return request -> {
+			if (HttpMethod.POST.matches(request.getMethod())) {
+				String path = request.getRequestURI();
+				String contextPath = request.getContextPath();
+				if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath)) {
+					path = path.substring(contextPath.length());
+				}
+				for (String publicRoute : PUBLIC_AUTH_ANONYMOUS_ONLY_POST_ROUTES) {
+					if (publicRoute.equals(path)) {
+						return null;
+					}
+				}
+			}
+			return delegate.resolve(request);
+		};
 	}
 
 }

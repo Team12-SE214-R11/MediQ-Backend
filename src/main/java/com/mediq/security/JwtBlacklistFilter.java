@@ -2,6 +2,7 @@ package com.mediq.security;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -11,7 +12,10 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -24,6 +28,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  */
 public class JwtBlacklistFilter extends OncePerRequestFilter {
 
+	private static final Logger log = LoggerFactory.getLogger(JwtBlacklistFilter.class);
 	private static final String ACTIVE_STATUS = "ACTIVE";
 
 	private final TokenRevocationStore tokenRevocationStore;
@@ -34,9 +39,9 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 
 	public JwtBlacklistFilter(TokenRevocationStore tokenRevocationStore, AccountRevocationLookup accountRevocationLookup,
 			ErrorResponseWriter errorResponseWriter) {
-		this.tokenRevocationStore = tokenRevocationStore;
+		this.tokenRevocationStore = Objects.requireNonNull(tokenRevocationStore, "tokenRevocationStore");
 		this.accountRevocationLookup = accountRevocationLookup;
-		this.errorResponseWriter = errorResponseWriter;
+		this.errorResponseWriter = Objects.requireNonNull(errorResponseWriter, "errorResponseWriter");
 	}
 
 	@Override
@@ -71,19 +76,21 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 			return;
 		}
 
-		if (tokenRevocationStore != null && tokenRevocationStore.isAccessTokenBlacklisted(jti)) {
-			reject(response, CommonErrorCode.TOKEN_REVOKED);
-			return;
-		}
-
 		Instant issuedAt = jwt.getIssuedAt();
 		if (issuedAt == null) {
 			reject(response, CommonErrorCode.TOKEN_INVALID);
 			return;
 		}
 
-		if (isAccountRevoked(accountId, issuedAt)) {
-			reject(response, CommonErrorCode.TOKEN_REVOKED);
+		try {
+			if (tokenRevocationStore.isAccessTokenBlacklisted(jti) || isAccountRevoked(accountId, issuedAt)) {
+				reject(response, CommonErrorCode.TOKEN_REVOKED);
+				return;
+			}
+		}
+		catch (DataAccessException ex) {
+			log.error("Failed to check token revocation state for account {}", accountId, ex);
+			reject(response, CommonErrorCode.INTERNAL_ERROR);
 			return;
 		}
 
@@ -91,11 +98,9 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 	}
 
 	private boolean isAccountRevoked(UUID accountId, Instant issuedAt) {
-		if (tokenRevocationStore != null) {
-			Optional<Instant> cachedRevokedAt = tokenRevocationStore.findAccountRevokedAt(accountId);
-			if (cachedRevokedAt.isPresent() && !issuedAt.isAfter(cachedRevokedAt.get())) {
-				return true;
-			}
+		Optional<Instant> cachedRevokedAt = tokenRevocationStore.findAccountRevokedAt(accountId);
+		if (cachedRevokedAt.isPresent() && !issuedAt.isAfter(cachedRevokedAt.get())) {
+			return true;
 		}
 		if (accountRevocationLookup != null) {
 			Optional<AccountRevocationLookup.AccountAuthState> state = accountRevocationLookup.findAuthState(accountId);
