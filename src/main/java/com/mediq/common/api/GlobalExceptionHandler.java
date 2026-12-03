@@ -12,6 +12,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.exc.MismatchedInputException;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -160,7 +161,12 @@ public class GlobalExceptionHandler {
 	}
 
 	private static ResponseEntity<ErrorResponse> respond(ErrorResponse body) {
-		return ResponseEntity.status(body.status()).contentType(JSON_UTF8).body(body);
+		ResponseEntity.BodyBuilder builder = ResponseEntity.status(body.status()).contentType(JSON_UTF8);
+		if (body.status() == HttpStatus.TOO_MANY_REQUESTS.value() && body.details() != null
+				&& body.details().get("retryAfterSeconds") instanceof Number retryAfter) {
+			builder.header(HttpHeaders.RETRY_AFTER, String.valueOf(Math.max(1L, retryAfter.longValue())));
+		}
+		return builder.body(body);
 	}
 
 	private static String constraintName(Throwable exception) {

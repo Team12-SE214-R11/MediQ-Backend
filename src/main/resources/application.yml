@@ -37,6 +37,18 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${SPRING_DATA_REDIS_PASSWORD:}
 
+  mail:
+    host: ${SPRING_MAIL_HOST:localhost}
+    port: ${SPRING_MAIL_PORT:1025}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SPRING_MAIL_SMTP_AUTH:false}
+          starttls:
+            enable: ${SPRING_MAIL_STARTTLS:false}
+
 management:
   endpoints:
     web:
@@ -44,6 +56,12 @@ management:
         include: health
 
 mediq:
+  mail:
+    from: ${MEDIQ_MAIL_FROM:no-reply@mediq.health}
+    public-url: ${MEDIQ_PUBLIC_URL:https://localhost}
+    outbox:
+      poll-delay: 5s
+      batch-size: 20
   security:
     jwt:
       secret: ${MEDIQ_JWT_SECRET}
