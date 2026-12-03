@@ -1,21 +1,33 @@
 package com.mediq.auth;
 
+import java.util.UUID;
+
+import com.mediq.auth.AuthService.ClientMetadata;
+import com.mediq.auth.AuthService.SessionTokenPair;
+import com.mediq.auth.dto.LoginRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
+import com.mediq.auth.dto.SessionResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
 import com.mediq.common.api.MessageResponse;
+import com.mediq.security.RefreshCookieFactory;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Public authentication endpoints under {@code /api/v1/auth}. */
+/** Authentication and session endpoints under {@code /api/v1/auth}. */
 @RestController
 @RequestMapping("/auth")
 public class AuthController {
@@ -23,9 +35,11 @@ public class AuthController {
 	private static final CacheControl NO_STORE = CacheControl.noStore();
 
 	private final AuthService authService;
+	private final RefreshCookieFactory refreshCookieFactory;
 
-	public AuthController(AuthService authService) {
+	public AuthController(AuthService authService, RefreshCookieFactory refreshCookieFactory) {
 		this.authService = authService;
+		this.refreshCookieFactory = refreshCookieFactory;
 	}
 
 	@PostMapping("/register")
@@ -42,6 +56,42 @@ public class AuthController {
 	public ResponseEntity<MessageResponse> resendVerification(
 			@Valid @RequestBody ResendVerificationRequest request) {
 		return ResponseEntity.ok().cacheControl(NO_STORE).body(authService.resendVerification(request));
+	}
+
+	@PostMapping("/login")
+	public ResponseEntity<SessionResponse> login(@Valid @RequestBody LoginRequest request,
+			HttpServletRequest httpRequest) {
+		SessionTokenPair session = authService.login(request, clientMetadata(httpRequest));
+		return sessionResponse(session);
+	}
+
+	@PostMapping("/refresh")
+	public ResponseEntity<SessionResponse> refresh(
+			@CookieValue(name = RefreshCookieFactory.COOKIE_NAME, required = false) String refreshToken,
+			HttpServletRequest httpRequest) {
+		SessionTokenPair session = authService.refresh(refreshToken, clientMetadata(httpRequest));
+		return sessionResponse(session);
+	}
+
+	@PostMapping("/logout")
+	public ResponseEntity<Void> logout(@AuthenticationPrincipal Jwt jwt,
+			@CookieValue(name = RefreshCookieFactory.COOKIE_NAME, required = false) String refreshToken) {
+		authService.logout(UUID.fromString(jwt.getSubject()), refreshToken);
+		return ResponseEntity.noContent()
+			.cacheControl(NO_STORE)
+			.header(HttpHeaders.SET_COOKIE, refreshCookieFactory.clear().toString())
+			.build();
+	}
+
+	private ResponseEntity<SessionResponse> sessionResponse(SessionTokenPair session) {
+		return ResponseEntity.ok()
+			.cacheControl(NO_STORE)
+			.header(HttpHeaders.SET_COOKIE, refreshCookieFactory.create(session.refreshToken()).toString())
+			.body(session.response());
+	}
+
+	private static ClientMetadata clientMetadata(HttpServletRequest request) {
+		return new ClientMetadata(request.getRemoteAddr(), request.getHeader(HttpHeaders.USER_AGENT));
 	}
 
 }

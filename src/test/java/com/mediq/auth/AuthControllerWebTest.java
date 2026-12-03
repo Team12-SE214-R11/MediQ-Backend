@@ -1,27 +1,38 @@
 package com.mediq.auth;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
+import com.mediq.auth.AuthService.ClientMetadata;
+import com.mediq.auth.AuthService.SessionTokenPair;
+import com.mediq.auth.dto.LoginRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
+import com.mediq.auth.dto.SessionResponse;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.MessageResponse;
+import com.mediq.security.JwtTokenProvider;
+import com.mediq.security.RefreshCookieFactory;
 import com.mediq.security.Role;
 import com.mediq.security.SecurityConfig;
 import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.AccountStatus;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,11 +40,12 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = AuthController.class)
-@Import(SecurityConfig.class)
+@Import({ SecurityConfig.class, RefreshCookieFactory.class })
 class AuthControllerWebTest {
 
 	@Autowired
@@ -113,6 +125,74 @@ class AuthControllerWebTest {
 			.andExpect(header().string(HttpHeaders.RETRY_AFTER, "48"))
 			.andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
 			.andExpect(jsonPath("$.details.retryAfterSeconds").value(48));
+	}
+
+	@Test
+	void loginReturnsSessionJsonAndHttpOnlyRefreshCookieWithoutBodyRefreshToken() throws Exception {
+		when(authService.login(any(LoginRequest.class), any(ClientMetadata.class))).thenReturn(new SessionTokenPair(
+				new SessionResponse("access-token-jwt", "Bearer", 900L, Role.NORMAL_USER), "refresh-token-jwt"));
+
+		mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "email": "  duy@example.com ", "password": "MediQ2026!" }
+				"""))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refreshToken=refresh-token-jwt")))
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("SameSite=Strict")))
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/v1/auth")))
+			.andExpect(jsonPath("$.accessToken").value("access-token-jwt"))
+			.andExpect(jsonPath("$.tokenType").value("Bearer"))
+			.andExpect(jsonPath("$.expiresIn").value(900))
+			.andExpect(jsonPath("$.role").value("NORMAL_USER"))
+			.andExpect(jsonPath("$.refreshToken").doesNotExist());
+
+		verify(authService).login(eq(new LoginRequest("duy@example.com", "MediQ2026!")), any(ClientMetadata.class));
+	}
+
+	@Test
+	void refreshRequiresAllowedOriginAndRotatesCookie() throws Exception {
+		mvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refreshToken", "old-rt")))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		verifyNoInteractions(authService);
+
+		when(authService.refresh(eq("old-rt"), any(ClientMetadata.class))).thenReturn(new SessionTokenPair(
+				new SessionResponse("rotated-at", "Bearer", 900L, Role.VERIFIED_DOCTOR), "rotated-rt"));
+
+		mvc.perform(post("/api/v1/auth/refresh").header(HttpHeaders.ORIGIN, "http://localhost:5173")
+			.cookie(new Cookie("refreshToken", "old-rt")))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refreshToken=rotated-rt")))
+			.andExpect(jsonPath("$.accessToken").value("rotated-at"))
+			.andExpect(jsonPath("$.role").value("VERIFIED_DOCTOR"));
+	}
+
+	@Test
+	void logoutRequiresAuthAndOriginThenReturns204AndClearsCookie() throws Exception {
+		mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.ORIGIN, "http://localhost:5173"))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+
+		UUID accountId = UUID.randomUUID();
+		mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.ORIGIN, "http://localhost:5173")
+			.cookie(new Cookie("refreshToken", "session-rt"))
+			.with(accessJwt(accountId, "NORMAL_USER")))
+			.andExpect(status().isNoContent())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+
+		verify(authService).logout(accountId, "session-rt");
+	}
+
+	private static JwtRequestPostProcessor accessJwt(UUID accountId, String role) {
+		return jwt().jwt(j -> j.subject(accountId.toString())
+			.jti(UUID.randomUUID().toString())
+			.issuedAt(Instant.now())
+			.claim(JwtTokenProvider.CLAIM_ROLE, role)
+			.claim(JwtTokenProvider.CLAIM_STATUS, "ACTIVE")
+			.claim(JwtTokenProvider.CLAIM_TOKEN_TYPE, JwtTokenProvider.TOKEN_TYPE_ACCESS));
 	}
 
 }

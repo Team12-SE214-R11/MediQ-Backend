@@ -7,12 +7,14 @@ import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.UUID;
 
 import com.mediq.auth.AuthErrorCode;
 import com.mediq.auth.AuthService;
 import com.mediq.auth.EmailVerificationToken;
 import com.mediq.auth.EmailVerificationTokenRepository;
 import com.mediq.auth.ResendVerificationRateLimiter;
+import com.mediq.auth.dto.LoginRequest;
 import com.mediq.auth.dto.RegisterRequest;
 import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.ResendVerificationRequest;
@@ -25,6 +27,7 @@ import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.UserAccountService;
 import com.mediq.user.UserAccountService.AccountAuthView;
+import com.mediq.user.UserAccountService.AccountCredentialView;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -37,16 +40,19 @@ public class AuthServiceImpl implements AuthService {
 
 	private final UserAccountService userAccountService;
 	private final EmailVerificationTokenRepository verificationTokenRepository;
+	private final RefreshSessionService refreshSessionService;
 	private final EmailOutboxService emailOutboxService;
 	private final ResendVerificationRateLimiter resendRateLimiter;
 	private final PasswordEncoder passwordEncoder;
 	private final Clock clock;
 
 	public AuthServiceImpl(UserAccountService userAccountService,
-			EmailVerificationTokenRepository verificationTokenRepository, EmailOutboxService emailOutboxService,
-			ResendVerificationRateLimiter resendRateLimiter, PasswordEncoder passwordEncoder, Clock clock) {
+			EmailVerificationTokenRepository verificationTokenRepository, RefreshSessionService refreshSessionService,
+			EmailOutboxService emailOutboxService, ResendVerificationRateLimiter resendRateLimiter,
+			PasswordEncoder passwordEncoder, Clock clock) {
 		this.userAccountService = userAccountService;
 		this.verificationTokenRepository = verificationTokenRepository;
+		this.refreshSessionService = refreshSessionService;
 		this.emailOutboxService = emailOutboxService;
 		this.resendRateLimiter = resendRateLimiter;
 		this.passwordEncoder = passwordEncoder;
@@ -147,6 +153,52 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toResendAcceptedResponse();
 	}
 
+	@Override
+	public SessionTokenPair login(LoginRequest request, ClientMetadata metadata) {
+		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
+		AccountCredentialView account = userAccountService.findCredentialsByEmail(normalizedEmail)
+			.orElseThrow(() -> new AppException(AuthErrorCode.INVALID_CREDENTIALS));
+
+		Instant now = clock.instant();
+		if (account.lockedUntil() != null && account.lockedUntil().isAfter(now)) {
+			throw lockedException(account.lockedUntil());
+		}
+
+		if (!passwordEncoder.matches(request.password(), account.passwordHash())) {
+			// Record failed attempt in an independent transaction before throwing generic 401 (NFR-04.3, UC-AUTH-003 E3).
+			userAccountService.recordFailedLoginAttempt(account.id());
+			throw new AppException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
+
+		// Account verification and suspension checks run strictly after password match to prevent status leaks.
+		if (!account.emailVerified()) {
+			throw new AppException(AuthErrorCode.EMAIL_NOT_VERIFIED);
+		}
+		if (account.status() == AccountStatus.SUSPENDED) {
+			throw suspendedException(account.suspendedUntil());
+		}
+		if (account.status() != AccountStatus.ACTIVE) {
+			throw new AppException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
+
+		if (account.twoFactorEnabled()) {
+			// Extension point for Phase 4 (UC-AUTH-007.2): 2FA accounts and ADMIN will return a 5-minute challenge token.
+			throw new IllegalStateException("Two-factor login challenge is not implemented yet");
+		}
+
+		return refreshSessionService.issueNewSession(account, metadata);
+	}
+
+	@Override
+	public SessionTokenPair refresh(String rawRefreshToken, ClientMetadata metadata) {
+		return refreshSessionService.rotateSession(rawRefreshToken, metadata);
+	}
+
+	@Override
+	public void logout(UUID accountId, String rawRefreshToken) {
+		refreshSessionService.logoutSession(accountId, rawRefreshToken);
+	}
+
 	private void issueAndEnqueueVerification(AccountAuthView account) {
 		Instant now = clock.instant();
 		Instant expiresAt = now.plus(VERIFICATION_TOKEN_TTL);
@@ -158,8 +210,16 @@ public class AuthServiceImpl implements AuthService {
 	}
 
 	private static AppException suspendedException(AccountAuthView account) {
+		return suspendedException(account.suspendedUntil());
+	}
+
+	private static AppException suspendedException(Instant suspendedUntil) {
 		return AppException.withDetails(AuthErrorCode.ACCOUNT_SUSPENDED,
-				Collections.singletonMap("suspendedUntil", account.suspendedUntil()));
+				Collections.singletonMap("suspendedUntil", suspendedUntil));
+	}
+
+	private static AppException lockedException(Instant lockExpiresAt) {
+		return AppException.withDetails(AuthErrorCode.ACCOUNT_LOCKED, Map.of("lockExpiresAt", lockExpiresAt));
 	}
 
 }
