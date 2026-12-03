@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Checks the list parameters as a client sends them, through the real binding, validation and error handling. */
 @WebMvcTest(controllers = PagingParametersWebTest.ListController.class)
+@AutoConfigureMockMvc(addFilters = false)
 @Import(PagingParametersWebTest.ListController.class)
 class PagingParametersWebTest {
 

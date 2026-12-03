@@ -1,0 +1,129 @@
+package com.mediq.security;
+
+import java.time.Clock;
+import java.util.List;
+
+import com.mediq.common.api.ApiWebConfig;
+import com.mediq.common.api.ErrorResponseWriter;
+import tools.jackson.databind.json.JsonMapper;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+/**
+ * Stateless Spring Security configuration: JWT Bearer authentication, RBAC via {@code @PreAuthorize}, and CORS
+ * aligned with the React/Vite frontend and OpenAPI contract.
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableWebSecurity
+@EnableMethodSecurity
+@EnableConfigurationProperties(SecurityProperties.class)
+public class SecurityConfig {
+
+	private static final String AUTH_PREFIX = ApiWebConfig.API_PREFIX + "/auth";
+
+	static final String[] PUBLIC_AUTH_POST_ROUTES = { AUTH_PREFIX + "/register", AUTH_PREFIX + "/verify-email",
+			AUTH_PREFIX + "/resend-verification", AUTH_PREFIX + "/login", AUTH_PREFIX + "/refresh",
+			AUTH_PREFIX + "/forgot-password", AUTH_PREFIX + "/reset-password", AUTH_PREFIX + "/2fa/verify",
+			AUTH_PREFIX + "/passkey/login", AUTH_PREFIX + "/passkey/challenge" };
+
+	static final String[] PUBLIC_DOCS_AND_HEALTH_ROUTES = { "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
+			"/actuator/health", "/actuator/health/**" };
+
+	@Bean
+	@ConditionalOnMissingBean
+	Clock clock() {
+		return Clock.systemUTC();
+	}
+
+	/** Matches the cost factor 12 used in Flyway seed data (NFR-04.1). */
+	@Bean
+	PasswordEncoder passwordEncoder() {
+		return new BCryptPasswordEncoder(12);
+	}
+
+	@Bean
+	RestAuthenticationEntryPoint restAuthenticationEntryPoint(ObjectProvider<ErrorResponseWriter> writerProvider,
+			JsonMapper jsonMapper) {
+		ErrorResponseWriter writer = writerProvider.getIfAvailable(() -> new ErrorResponseWriter(jsonMapper));
+		return new RestAuthenticationEntryPoint(writer);
+	}
+
+	@Bean
+	RestAccessDeniedHandler restAccessDeniedHandler(ObjectProvider<ErrorResponseWriter> writerProvider,
+			JsonMapper jsonMapper) {
+		ErrorResponseWriter writer = writerProvider.getIfAvailable(() -> new ErrorResponseWriter(jsonMapper));
+		return new RestAccessDeniedHandler(writer);
+	}
+
+	@Bean
+	CorsConfigurationSource corsConfigurationSource(SecurityProperties properties) {
+		CorsConfiguration config = new CorsConfiguration();
+		config.setAllowedOrigins(properties.cors().allowedOrigins());
+		config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+		config.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE));
+		config.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER));
+		config.setAllowCredentials(true);
+		config.setMaxAge(3600L);
+
+		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+		source.registerCorsConfiguration("/**", config);
+		return source;
+	}
+
+	@Bean
+	SecurityFilterChain securityFilterChain(HttpSecurity http, RestAuthenticationEntryPoint authenticationEntryPoint,
+			RestAccessDeniedHandler accessDeniedHandler, ObjectProvider<JwtDecoder> jwtDecoderProvider,
+			ObjectProvider<JwtAuthenticationConverter> jwtAuthConverterProvider) {
+		http.csrf(AbstractHttpConfigurer::disable)
+			.cors(Customizer.withDefaults())
+			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+			.exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(authenticationEntryPoint)
+				.accessDeniedHandler(accessDeniedHandler))
+			.authorizeHttpRequests(auth -> auth.requestMatchers(HttpMethod.OPTIONS, "/**")
+				.permitAll()
+				.requestMatchers(HttpMethod.POST, PUBLIC_AUTH_POST_ROUTES)
+				.permitAll()
+				.requestMatchers(HttpMethod.GET, ApiWebConfig.API_PREFIX + "/images/**")
+				.permitAll()
+				.requestMatchers(PUBLIC_DOCS_AND_HEALTH_ROUTES)
+				.permitAll()
+				.anyRequest()
+				.authenticated());
+
+		JwtDecoder jwtDecoder = jwtDecoderProvider.getIfAvailable();
+		if (jwtDecoder != null) {
+			http.oauth2ResourceServer(oauth2 -> oauth2.authenticationEntryPoint(authenticationEntryPoint)
+				.accessDeniedHandler(accessDeniedHandler)
+				.jwt(jwt -> {
+					jwt.decoder(jwtDecoder);
+					JwtAuthenticationConverter converter = jwtAuthConverterProvider.getIfAvailable();
+					if (converter != null) {
+						jwt.jwtAuthenticationConverter(converter);
+					}
+				}));
+		}
+
+		return http.build();
+	}
+
+}
