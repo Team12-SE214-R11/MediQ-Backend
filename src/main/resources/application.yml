@@ -71,6 +71,10 @@ mediq:
       secure: ${MEDIQ_COOKIE_SECURE:false}
     cors:
       allowed-origins: ${MEDIQ_CORS_ALLOWED_ORIGINS:${MEDIQ_PUBLIC_URL:https://localhost},http://localhost:5173}
+    webauthn:
+      rp-id: ${MEDIQ_WEBAUTHN_RP_ID:localhost}
+      rp-name: ${MEDIQ_WEBAUTHN_RP_NAME:MediQ}
+      allowed-origins: ${MEDIQ_WEBAUTHN_ALLOWED_ORIGINS:${MEDIQ_CORS_ALLOWED_ORIGINS:${MEDIQ_PUBLIC_URL:https://localhost},http://localhost:5173}}
 
 minio:
   endpoint: ${MINIO_ENDPOINT:http://localhost:${MINIO_API_PORT:9000}}
