@@ -1,14 +1,16 @@
 package com.mediq.common.mail;
 
+import com.mediq.config.AsyncConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-/** Dispatches outbox emails immediately after DB commit and polls periodically for retries. */
+/** Dispatches outbox emails asynchronously after DB commit and polls periodically for retries. */
 @Component
 public class EmailOutboxWorker {
 
@@ -20,6 +22,7 @@ public class EmailOutboxWorker {
 		this.outboxService = outboxService;
 	}
 
+	@Async(AsyncConfig.MAIL_EXECUTOR)
 	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 	public void onEmailEnqueued(EmailEnqueuedEvent event) {
 		try {

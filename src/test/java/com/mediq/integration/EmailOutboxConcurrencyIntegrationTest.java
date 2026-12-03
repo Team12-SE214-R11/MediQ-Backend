@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.mediq.common.mail.EmailOutbox;
 import com.mediq.common.mail.EmailOutboxRepository;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Verifies against real PostgreSQL that overlapping immediate dispatch and scheduled polling claim an outbox row
@@ -39,6 +41,9 @@ class EmailOutboxConcurrencyIntegrationTest {
 
 	@Autowired
 	private EmailOutboxRepository outboxRepository;
+
+	@Autowired
+	private TransactionTemplate transactionTemplate;
 
 	@MockitoBean
 	private MailAdapter mailAdapter;
@@ -85,6 +90,35 @@ class EmailOutboxConcurrencyIntegrationTest {
 		verify(mailAdapter, times(1)).send(anyString(), anyString(), anyString(), anyString());
 		EmailOutbox reloaded = outboxRepository.findById(createdOutboxId).orElseThrow();
 		assertThat(reloaded.getStatus()).isEqualTo(EmailOutboxStatus.SENT);
+	}
+
+	@Test
+	void enqueueDispatchesAsynchronouslyWithoutBlockingCallerTransaction() throws Exception {
+		CountDownLatch sendEntered = new CountDownLatch(1);
+		CountDownLatch releaseSend = new CountDownLatch(1);
+		AtomicReference<String> senderThread = new AtomicReference<>();
+		doAnswer(invocation -> {
+			senderThread.set(Thread.currentThread().getName());
+			sendEntered.countDown();
+			assertThat(releaseSend.await(5, TimeUnit.SECONDS)).isTrue();
+			return null;
+		}).when(mailAdapter).send(anyString(), anyString(), anyString(), anyString());
+
+		String callerThread = Thread.currentThread().getName();
+		createdOutboxId = transactionTemplate.execute(status -> outboxService.enqueueVerificationEmail(null,
+				"async.outbox@example.test", "Async Tester", "tok-async", Instant.now().plusSeconds(3600)));
+
+		// Enqueue returned while SMTP delivery is still blocked in the background executor.
+		assertThat(sendEntered.await(5, TimeUnit.SECONDS)).isTrue();
+		assertThat(senderThread.get()).startsWith("mediq-mail-").isNotEqualTo(callerThread);
+		releaseSend.countDown();
+
+		long deadline = System.currentTimeMillis() + 5_000;
+		while (System.currentTimeMillis() < deadline
+				&& outboxRepository.findById(createdOutboxId).orElseThrow().getStatus() != EmailOutboxStatus.SENT) {
+			Thread.sleep(50);
+		}
+		assertThat(outboxRepository.findById(createdOutboxId).orElseThrow().getStatus()).isEqualTo(EmailOutboxStatus.SENT);
 	}
 
 }

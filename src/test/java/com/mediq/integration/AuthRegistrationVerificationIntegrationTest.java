@@ -3,6 +3,7 @@ package com.mediq.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -103,7 +104,8 @@ class AuthRegistrationVerificationIntegrationTest {
 		assertThat(responseJson).contains(createdAccountId.toString());
 
 		ArgumentCaptor<String> textCaptor = ArgumentCaptor.forClass(String.class);
-		verify(mailAdapter, atLeastOnce()).send(anyString(), anyString(), anyString(), textCaptor.capture());
+		verify(mailAdapter, timeout(5_000).atLeastOnce()).send(anyString(), anyString(), anyString(),
+				textCaptor.capture());
 		String firstToken = extractToken(textCaptor.getValue());
 
 		// Resend issues a new token and invalidates the first one; second immediate resend hits 429 cooldown.
@@ -113,7 +115,7 @@ class AuthRegistrationVerificationIntegrationTest {
 					""".formatted(email)))
 			.andExpect(status().isOk());
 
-		verify(mailAdapter, org.mockito.Mockito.times(2)).send(anyString(), anyString(), anyString(),
+		verify(mailAdapter, timeout(5_000).times(2)).send(anyString(), anyString(), anyString(),
 				textCaptor.capture());
 		String secondToken = extractToken(textCaptor.getValue());
 		assertThat(secondToken).isNotEqualTo(firstToken);
