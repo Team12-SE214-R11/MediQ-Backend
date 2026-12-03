@@ -294,7 +294,7 @@ public class AuthServiceImpl implements AuthService {
 			throw new AppException(AuthErrorCode.RESET_TOKEN_INVALID);
 		}
 
-		userAccountService.updatePasswordHash(account.id(), passwordEncoder.encode(request.newPassword()), true);
+		userAccountService.updatePasswordHash(account.id(), passwordEncoder.encode(request.newPassword()), true, true);
 		refreshSessionService.revokeAllForAccount(account.id(), now);
 		return AuthMapper.toResetPasswordSuccessResponse();
 	}
@@ -324,7 +324,7 @@ public class AuthServiceImpl implements AuthService {
 		}
 
 		Instant now = clock.instant();
-		userAccountService.updatePasswordHash(accountId, passwordEncoder.encode(request.newPassword()), false);
+		userAccountService.updatePasswordHash(accountId, passwordEncoder.encode(request.newPassword()), false, false);
 		// Preserve the active session family while forcing all other sessions to re-authenticate (SD-AUTH-06).
 		refreshSessionService.revokeOtherFamilies(accountId, currentFamilyId, now);
 	}
