@@ -35,6 +35,9 @@ public interface UserAccountService {
 	/** Loads credential, lockout, and 2FA state by ID for authenticated auth workflows and challenge verification. */
 	Optional<AccountCredentialView> findCredentialsById(UUID accountId);
 
+	/** Loads credential and 2FA state for the system {@code ADMIN} account, if present. */
+	Optional<AccountCredentialView> findAdminCredentials();
+
 	/** Marks the account's email address as verified after one-time token validation. */
 	void markEmailVerified(UUID accountId);
 

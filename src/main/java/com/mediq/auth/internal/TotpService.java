@@ -29,9 +29,24 @@ class TotpService {
 	private static final String ISSUER = "MediQ";
 	private static final String HMAC_SHA1 = "HmacSHA1";
 	private static final int CODE_MODULO = 1_000_000;
+	private static final int MIN_BASE32_SECRET_CHARS = 16;
 	private static final char[] BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
 	private static final int[] BASE32_LOOKUP = buildLookupTable();
 	private static final SecureRandom RANDOM = new SecureRandom();
+
+	/** Normalizes and validates a Base32 TOTP secret (at least 16 Base32 characters / 80 bits). */
+	String normalizeBase32Secret(String rawSecret) {
+		if (rawSecret == null || rawSecret.isBlank()) {
+			throw new IllegalArgumentException("TOTP secret must not be blank");
+		}
+		String normalized = rawSecret.strip().replace("=", "").toUpperCase(Locale.ROOT);
+		if (normalized.length() < MIN_BASE32_SECRET_CHARS) {
+			throw new IllegalArgumentException(
+					"TOTP secret must be at least " + MIN_BASE32_SECRET_CHARS + " Base32 characters");
+		}
+		decodeBase32(normalized);
+		return normalized;
+	}
 
 	/** Generates a cryptographically random 160-bit Base32 TOTP secret without padding. */
 	String generateSecret() {

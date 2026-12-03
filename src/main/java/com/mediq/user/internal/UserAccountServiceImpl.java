@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.security.Role;
 import com.mediq.user.Account;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountRepository;
@@ -94,6 +95,13 @@ public class UserAccountServiceImpl implements UserAccountService {
 	@Transactional(readOnly = true)
 	public Optional<AccountCredentialView> findCredentialsById(UUID accountId) {
 		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toCredentialView);
+	}
+
+	/** Loads full authentication credentials and 2FA state for the singleton {@code ADMIN} account. */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AccountCredentialView> findAdminCredentials() {
+		return accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).map(AccountMapper::toCredentialView);
 	}
 
 	/** Marks the target account's email as verified. */

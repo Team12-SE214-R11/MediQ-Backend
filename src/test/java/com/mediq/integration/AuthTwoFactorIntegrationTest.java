@@ -28,8 +28,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.ApplicationContext;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -63,6 +67,12 @@ class AuthTwoFactorIntegrationTest {
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
+
+	@Autowired
+	private ApplicationContext applicationContext;
+
+	@Value("${mediq.security.admin.totp-secret:}")
+	private String configuredAdminTotpSecret;
 
 	@Autowired
 	private JsonMapper jsonMapper;
@@ -206,6 +216,61 @@ class AuthTwoFactorIntegrationTest {
 					"""))
 			.andExpect(status().isForbidden())
 			.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
+	}
+
+	@Test
+	void adminAccountSyncedFromEnvRequiresTotpChallengeOnLogin() throws Exception {
+		assertThat(configuredAdminTotpSecret).isNotBlank();
+
+		Optional<Account> existingAdmin = accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN);
+		String adminEmail;
+		String adminPassword;
+		UUID adminId;
+		if (existingAdmin.isPresent()) {
+			adminId = existingAdmin.get().getId();
+			adminEmail = existingAdmin.get().getEmail();
+			adminPassword = "MediQ@1234";
+		}
+		else {
+			adminId = UUID.randomUUID();
+			adminEmail = "admin.it." + adminId.toString().substring(0, 8) + "@example.test";
+			adminPassword = "AdminPass2026!";
+			jdbcTemplate.update("""
+					INSERT INTO accounts (id, email, username, display_name, password_hash, role, status, email_verified, created_at)
+					VALUES (?, ?, ?, 'Admin Integration', ?, 'ADMIN', 'ACTIVE', true, now())
+					""", adminId, adminEmail, "admin_it_" + adminId.toString().substring(0, 8),
+					passwordEncoder.encode(adminPassword));
+			createdAccountId = adminId;
+		}
+
+		ApplicationRunner bootstrap = applicationContext.getBean("adminTwoFactorBootstrap", ApplicationRunner.class);
+		bootstrap.run(new DefaultApplicationArguments());
+
+		Account syncedAdmin = accountRepository.findById(adminId).orElseThrow();
+		assertThat(syncedAdmin.isTwoFactorEnabled()).isTrue();
+		assertThat(syncedAdmin.getTotpSecret()).startsWith("v1:");
+
+		MvcResult loginResult = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "email": "%s", "password": "%s" }
+					""".formatted(adminEmail, adminPassword)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.requiresTwoFactor").value(true))
+			.andExpect(jsonPath("$.challengeToken").isNotEmpty())
+			.andReturn();
+		String challengeToken = jsonMapper.readTree(loginResult.getResponse().getContentAsString())
+			.get("challengeToken")
+			.asText();
+
+		String totpCode = generateTotpCode(configuredAdminTotpSecret, Instant.now());
+		mvc.perform(post("/api/v1/auth/2fa/verify").contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "challengeToken": "%s", "totpCode": "%s" }
+					""".formatted(challengeToken, totpCode)))
+			.andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refreshToken=")))
+			.andExpect(jsonPath("$.accessToken").isNotEmpty())
+			.andExpect(jsonPath("$.role").value("ADMIN"));
 	}
 
 	private Account createVerifiedUser() {
