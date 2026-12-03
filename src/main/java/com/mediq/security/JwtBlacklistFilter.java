@@ -1,0 +1,132 @@
+package com.mediq.security;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.mediq.common.api.CommonErrorCode;
+import com.mediq.common.api.ErrorResponseWriter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+/**
+ * Checks every authenticated JWT Bearer request against the Redis blacklist and account revocation cutoff (NFR-04.6)
+ * immediately after signature verification, returning {@code 401 TOKEN_REVOKED} when invalidated.
+ */
+public class JwtBlacklistFilter extends OncePerRequestFilter {
+
+	private static final String ACTIVE_STATUS = "ACTIVE";
+
+	private final TokenRevocationStore tokenRevocationStore;
+
+	private final AccountRevocationLookup accountRevocationLookup;
+
+	private final ErrorResponseWriter errorResponseWriter;
+
+	public JwtBlacklistFilter(TokenRevocationStore tokenRevocationStore, AccountRevocationLookup accountRevocationLookup,
+			ErrorResponseWriter errorResponseWriter) {
+		this.tokenRevocationStore = tokenRevocationStore;
+		this.accountRevocationLookup = accountRevocationLookup;
+		this.errorResponseWriter = errorResponseWriter;
+	}
+
+	@Override
+	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+			throws ServletException, IOException {
+		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+		if (!(authentication instanceof JwtAuthenticationToken jwtAuth)) {
+			filterChain.doFilter(request, response);
+			return;
+		}
+
+		Jwt jwt = jwtAuth.getToken();
+		if (!JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(jwt.getClaimAsString(JwtTokenProvider.CLAIM_TOKEN_TYPE))) {
+			reject(response, CommonErrorCode.TOKEN_INVALID);
+			return;
+		}
+
+		String jti = jwt.getId();
+		if (jti == null || jti.isBlank()) {
+			reject(response, CommonErrorCode.TOKEN_INVALID);
+			return;
+		}
+
+		UUID accountId = parseUuid(jwt.getSubject());
+		if (accountId == null) {
+			reject(response, CommonErrorCode.TOKEN_INVALID);
+			return;
+		}
+
+		if (!ACTIVE_STATUS.equals(jwt.getClaimAsString(JwtTokenProvider.CLAIM_STATUS))) {
+			reject(response, CommonErrorCode.TOKEN_REVOKED);
+			return;
+		}
+
+		if (tokenRevocationStore != null && tokenRevocationStore.isAccessTokenBlacklisted(jti)) {
+			reject(response, CommonErrorCode.TOKEN_REVOKED);
+			return;
+		}
+
+		Instant issuedAt = jwt.getIssuedAt();
+		if (issuedAt == null) {
+			reject(response, CommonErrorCode.TOKEN_INVALID);
+			return;
+		}
+
+		if (isAccountRevoked(accountId, issuedAt)) {
+			reject(response, CommonErrorCode.TOKEN_REVOKED);
+			return;
+		}
+
+		filterChain.doFilter(request, response);
+	}
+
+	private boolean isAccountRevoked(UUID accountId, Instant issuedAt) {
+		if (tokenRevocationStore != null) {
+			Optional<Instant> cachedRevokedAt = tokenRevocationStore.findAccountRevokedAt(accountId);
+			if (cachedRevokedAt.isPresent() && !issuedAt.isAfter(cachedRevokedAt.get())) {
+				return true;
+			}
+		}
+		if (accountRevocationLookup != null) {
+			Optional<AccountRevocationLookup.AccountAuthState> state = accountRevocationLookup.findAuthState(accountId);
+			if (state.isPresent()) {
+				AccountRevocationLookup.AccountAuthState authState = state.get();
+				if (!authState.active()) {
+					return true;
+				}
+				if (authState.tokenValidAfter() != null && !issuedAt.isAfter(authState.tokenValidAfter())) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private void reject(HttpServletResponse response, CommonErrorCode errorCode) throws IOException {
+		SecurityContextHolder.clearContext();
+		errorResponseWriter.write(response, errorCode);
+	}
+
+	private static UUID parseUuid(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		try {
+			return UUID.fromString(raw);
+		}
+		catch (IllegalArgumentException ex) {
+			return null;
+		}
+	}
+
+}

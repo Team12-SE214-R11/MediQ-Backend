@@ -86,6 +86,15 @@ public class SecurityConfig {
 	}
 
 	@Bean
+	JwtBlacklistFilter jwtBlacklistFilter(ObjectProvider<TokenRevocationStore> revocationStoreProvider,
+			ObjectProvider<AccountRevocationLookup> accountLookupProvider,
+			ObjectProvider<ErrorResponseWriter> writerProvider, JsonMapper jsonMapper) {
+		ErrorResponseWriter writer = writerProvider.getIfAvailable(() -> new ErrorResponseWriter(jsonMapper));
+		return new JwtBlacklistFilter(revocationStoreProvider.getIfAvailable(), accountLookupProvider.getIfAvailable(),
+				writer);
+	}
+
+	@Bean
 	CorsConfigurationSource corsConfigurationSource(SecurityProperties properties) {
 		CorsConfiguration config = new CorsConfiguration();
 		config.setAllowedOrigins(properties.cors().allowedOrigins());
@@ -103,7 +112,7 @@ public class SecurityConfig {
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, RestAuthenticationEntryPoint authenticationEntryPoint,
 			RestAccessDeniedHandler accessDeniedHandler, OriginCheckFilter originCheckFilter,
-			ObjectProvider<JwtDecoder> jwtDecoderProvider,
+			JwtBlacklistFilter jwtBlacklistFilter, ObjectProvider<JwtDecoder> jwtDecoderProvider,
 			ObjectProvider<JwtAuthenticationConverter> jwtAuthConverterProvider) {
 		http.csrf(AbstractHttpConfigurer::disable)
 			.cors(Customizer.withDefaults())
@@ -120,7 +129,8 @@ public class SecurityConfig {
 				.permitAll()
 				.anyRequest()
 				.authenticated())
-			.addFilterBefore(originCheckFilter, BearerTokenAuthenticationFilter.class);
+			.addFilterBefore(originCheckFilter, BearerTokenAuthenticationFilter.class)
+			.addFilterAfter(jwtBlacklistFilter, BearerTokenAuthenticationFilter.class);
 
 		JwtDecoder jwtDecoder = jwtDecoderProvider.getIfAvailable();
 		if (jwtDecoder != null) {
