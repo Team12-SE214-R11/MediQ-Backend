@@ -7,12 +7,14 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.security.Role;
+import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.Account;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.UserAccountService;
 import org.hibernate.exception.ConstraintViolationException;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -29,10 +31,20 @@ public class UserAccountServiceImpl implements UserAccountService {
 
 	private final AccountRepository accountRepository;
 	private final Clock clock;
+	private final TokenRevocationStore tokenRevocationStore;
+	private final AccountRevocationLookupImpl revocationLookup;
 
 	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock) {
+		this(accountRepository, clock, null, null);
+	}
+
+	@Autowired
+	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock,
+			TokenRevocationStore tokenRevocationStore, AccountRevocationLookupImpl revocationLookup) {
 		this.accountRepository = accountRepository;
 		this.clock = clock;
+		this.tokenRevocationStore = tokenRevocationStore;
+		this.revocationLookup = revocationLookup;
 	}
 
 	/** Checks active email uniqueness while ignoring soft-deleted accounts. */
@@ -136,14 +148,40 @@ public class UserAccountServiceImpl implements UserAccountService {
 		accountRepository.save(account);
 	}
 
-	/** Updates the account password hash and optionally clears any temporary login lockout. */
+	/** Updates the account password hash and optionally clears lockout and revokes existing Access Tokens. */
 	@Override
 	@Transactional
-	public void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures) {
+	public void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures,
+			boolean revokeAccessTokens) {
 		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
 			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
-		account.updatePasswordHash(newPasswordHash, clock.instant(), clearLoginFailures);
+		Instant now = clock.instant();
+		account.updatePasswordHash(newPasswordHash, now, clearLoginFailures, revokeAccessTokens);
 		accountRepository.save(account);
+		if (revokeAccessTokens) {
+			revokeInRedisAndEvictCache(accountId, now);
+		}
+	}
+
+	/** Suspends the account and records revocation cutoffs in both PostgreSQL and Redis (BR-22, NFR-04.6). */
+	@Override
+	@Transactional
+	public void suspendAccount(UUID accountId, Instant suspendedUntil, String reason) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		Instant now = clock.instant();
+		account.suspend(suspendedUntil, reason, now);
+		accountRepository.save(account);
+		revokeInRedisAndEvictCache(accountId, now);
+	}
+
+	private void revokeInRedisAndEvictCache(UUID accountId, Instant now) {
+		if (tokenRevocationStore != null) {
+			tokenRevocationStore.revokeAccountTokens(accountId, now);
+		}
+		if (revocationLookup != null) {
+			revocationLookup.evict(accountId);
+		}
 	}
 
 	/** Stores the encrypted Base32 TOTP secret and activates 2FA for the account. */

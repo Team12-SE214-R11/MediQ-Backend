@@ -53,7 +53,19 @@ public interface UserAccountService {
 	void clearLoginFailures(UUID accountId);
 
 	/** Updates the account password hash and optionally clears any active brute-force lockout (NFR-04.1). */
-	void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures);
+	default void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures) {
+		updatePasswordHash(accountId, newPasswordHash, clearLoginFailures, false);
+	}
+
+	/**
+	 * Updates the account password hash, optionally clears brute-force lockout, and optionally sets
+	 * {@code tokenValidAfter} + Redis cutoff to invalidate existing Access Tokens (UC-AUTH-006).
+	 */
+	void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures,
+			boolean revokeAccessTokens);
+
+	/** Suspends an account and immediately invalidates its active Access Tokens in DB and Redis (BR-22, NFR-04.6). */
+	void suspendAccount(UUID accountId, Instant suspendedUntil, String reason);
 
 	/** Persists the encrypted TOTP secret and activates 2FA on the account (UC-AUTH-007.1). */
 	void enableTwoFactor(UUID accountId, String encryptedTotpSecret);

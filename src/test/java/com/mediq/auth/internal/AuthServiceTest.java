@@ -420,7 +420,7 @@ class AuthServiceTest {
 
 		MessageResponse response = authService.resetPassword(new ResetPasswordRequest(rawToken, "MediQ2026!New"));
 		assertThat(response.message()).isEqualTo(AuthMapper.RESET_PASSWORD_SUCCESS_MESSAGE);
-		verify(userAccountService).updatePasswordHash(accountId, "new-hash", true);
+		verify(userAccountService).updatePasswordHash(accountId, "new-hash", true, true);
 		verify(refreshSessionService).revokeAllForAccount(accountId, NOW);
 	}
 
@@ -459,13 +459,13 @@ class AuthServiceTest {
 			.isInstanceOf(AppException.class)
 			.extracting("errorCode")
 			.isEqualTo(UserErrorCode.INVALID_PASSWORD);
-		verify(userAccountService, never()).updatePasswordHash(any(), any(), eq(false));
+		verify(userAccountService, never()).updatePasswordHash(any(), any(), eq(false), eq(false));
 		verify(refreshSessionService, never()).revokeOtherFamilies(any(), any(), any());
 
 		when(passwordEncoder.matches("MediQ2026!", "current-hash")).thenReturn(true);
 		when(passwordEncoder.encode("MediQ2026!New")).thenReturn("new-hash");
 		authService.changePassword(accountId, "rt", new ChangePasswordRequest("MediQ2026!", "MediQ2026!New"));
-		verify(userAccountService).updatePasswordHash(accountId, "new-hash", false);
+		verify(userAccountService).updatePasswordHash(accountId, "new-hash", false, false);
 		verify(refreshSessionService).revokeOtherFamilies(accountId, currentFamilyId, NOW);
 	}
 

@@ -140,14 +140,27 @@ public class Account {
 		}
 	}
 
-	/** Replaces the stored password hash and optionally resets temporary lockout state (UC-AUTH-006, UC-AUTH-012). */
-	public void updatePasswordHash(String passwordHash, Instant now, boolean clearLoginFailures) {
+	/** Replaces the stored password hash and optionally resets lockout state and revokes active tokens. */
+	public void updatePasswordHash(String passwordHash, Instant now, boolean clearLoginFailures,
+			boolean revokeAccessTokens) {
 		this.passwordHash = passwordHash;
 		this.updatedAt = now;
 		if (clearLoginFailures) {
 			this.failedLoginCount = 0;
 			this.lockedUntil = null;
 		}
+		if (revokeAccessTokens) {
+			this.tokenValidAfter = now;
+		}
+	}
+
+	/** Transitions the account to {@code SUSPENDED} and advances {@code tokenValidAfter} (BR-22, NFR-04.6). */
+	public void suspend(Instant suspendedUntil, String reason, Instant now) {
+		this.status = AccountStatus.SUSPENDED;
+		this.suspendedUntil = suspendedUntil;
+		this.suspensionReason = reason;
+		this.tokenValidAfter = now;
+		this.updatedAt = now;
 	}
 
 	/** Enables TOTP 2FA using an application-layer encrypted Base32 secret (UC-AUTH-007.1). */

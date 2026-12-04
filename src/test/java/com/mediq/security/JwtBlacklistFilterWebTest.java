@@ -1,5 +1,8 @@
 package com.mediq.security;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -11,6 +14,8 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.common.api.ErrorResponseWriter;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,6 +54,12 @@ class JwtBlacklistFilterWebTest {
 
 	@MockitoBean
 	private AccountRevocationLookup accountRevocationLookup;
+
+	@BeforeEach
+	void stubDefaultActiveAccount() {
+		when(accountRevocationLookup.findAuthState(any()))
+			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(true, null)));
+	}
 
 	@Test
 	void allowsValidActiveAccessTokenNotInBlacklist() throws Exception {
@@ -133,6 +144,25 @@ class JwtBlacklistFilterWebTest {
 			.andExpect(status().isInternalServerError())
 			.andExpect(jsonPath("$.status").value(500))
 			.andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
+	}
+
+	@Test
+	void rejectsTokenWhenAccountIsMissingInDbWith401TokenRevoked() throws Exception {
+		UUID missingUserId = UUID.randomUUID();
+		JwtTokenProvider.IssuedAccessToken issued = jwtTokenProvider.issueAccessToken(missingUserId, Role.NORMAL_USER,
+				"ACTIVE");
+		when(accountRevocationLookup.findAuthState(missingUserId)).thenReturn(Optional.empty());
+
+		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+	}
+
+	@Test
+	void constructorRequiresNonNullAccountRevocationLookup() {
+		assertThatThrownBy(() -> new JwtBlacklistFilter(tokenRevocationStore, null, mock(ErrorResponseWriter.class)))
+			.isInstanceOf(NullPointerException.class)
+			.hasMessageContaining("accountRevocationLookup");
 	}
 
 	@RestController

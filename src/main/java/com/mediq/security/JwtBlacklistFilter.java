@@ -40,7 +40,7 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 	public JwtBlacklistFilter(TokenRevocationStore tokenRevocationStore, AccountRevocationLookup accountRevocationLookup,
 			ErrorResponseWriter errorResponseWriter) {
 		this.tokenRevocationStore = Objects.requireNonNull(tokenRevocationStore, "tokenRevocationStore");
-		this.accountRevocationLookup = accountRevocationLookup;
+		this.accountRevocationLookup = Objects.requireNonNull(accountRevocationLookup, "accountRevocationLookup");
 		this.errorResponseWriter = Objects.requireNonNull(errorResponseWriter, "errorResponseWriter");
 	}
 
@@ -102,19 +102,15 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 		if (cachedRevokedAt.isPresent() && !issuedAt.isAfter(cachedRevokedAt.get())) {
 			return true;
 		}
-		if (accountRevocationLookup != null) {
-			Optional<AccountRevocationLookup.AccountAuthState> state = accountRevocationLookup.findAuthState(accountId);
-			if (state.isPresent()) {
-				AccountRevocationLookup.AccountAuthState authState = state.get();
-				if (!authState.active()) {
-					return true;
-				}
-				if (authState.tokenValidAfter() != null && !issuedAt.isAfter(authState.tokenValidAfter())) {
-					return true;
-				}
-			}
+		Optional<AccountRevocationLookup.AccountAuthState> state = accountRevocationLookup.findAuthState(accountId);
+		if (state.isEmpty()) {
+			return true;
 		}
-		return false;
+		AccountRevocationLookup.AccountAuthState authState = state.get();
+		if (!authState.active()) {
+			return true;
+		}
+		return authState.tokenValidAfter() != null && !issuedAt.isAfter(authState.tokenValidAfter());
 	}
 
 	private void reject(HttpServletResponse response, CommonErrorCode errorCode) throws IOException {

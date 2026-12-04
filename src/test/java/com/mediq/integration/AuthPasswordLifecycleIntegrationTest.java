@@ -28,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -60,6 +61,9 @@ class AuthPasswordLifecycleIntegrationTest {
 	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
+	private StringRedisTemplate redisTemplate;
+
+	@Autowired
 	private JsonMapper jsonMapper;
 
 	@MockitoBean
@@ -70,6 +74,8 @@ class AuthPasswordLifecycleIntegrationTest {
 	@AfterEach
 	void cleanUp() {
 		if (createdAccountId != null) {
+			redisTemplate.delete(java.util.List.of("mediq:revoked_account:" + createdAccountId,
+					"mediq:auth_state:" + createdAccountId));
 			jdbcTemplate.update("DELETE FROM email_outbox WHERE account_id = ?", createdAccountId);
 			jdbcTemplate.update("DELETE FROM password_reset_tokens WHERE account_id = ?", createdAccountId);
 			jdbcTemplate.update("DELETE FROM refresh_tokens WHERE account_id = ?", createdAccountId);
@@ -95,6 +101,7 @@ class AuthPasswordLifecycleIntegrationTest {
 					""".formatted(account.getEmail())))
 			.andExpect(status().isOk())
 			.andReturn();
+		String activeAccessToken = extractAccessToken(loginBefore);
 		String activeRefreshToken = extractRefreshTokenCookie(loginBefore);
 
 		// Lock account with 5 consecutive failures; forgot/reset password must still work and clear the lock.
@@ -128,9 +135,21 @@ class AuthPasswordLifecycleIntegrationTest {
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("RESET_TOKEN_INVALID"));
 
-		// Previously issued Refresh Token was revoked.
+		// Previously issued Refresh Token and Access Token are revoked (both Redis and DB fallback).
 		mvc.perform(post("/api/v1/auth/refresh").header(HttpHeaders.ORIGIN, ORIGIN)
 			.cookie(new Cookie("refreshToken", activeRefreshToken)))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+
+		mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/auth/passkeys")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + activeAccessToken))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+
+		redisTemplate.delete(java.util.List.of("mediq:revoked_account:" + account.getId(),
+				"mediq:auth_state:" + account.getId()));
+		mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/auth/passkeys")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + activeAccessToken))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
 
@@ -180,7 +199,11 @@ class AuthPasswordLifecycleIntegrationTest {
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
 
-		// Current session remains active and can still rotate.
+		// Current session remains active (both Access Token and Refresh Token rotation).
+		mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/auth/passkeys")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + access1))
+			.andExpect(status().isOk());
+
 		mvc.perform(post("/api/v1/auth/refresh").header(HttpHeaders.ORIGIN, ORIGIN)
 			.cookie(new Cookie("refreshToken", refresh1)))
 			.andExpect(status().isOk())
