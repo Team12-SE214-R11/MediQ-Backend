@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.scheduling.annotation.Async;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -33,7 +34,11 @@ public class EmailOutboxWorker {
 		}
 	}
 
+	/**
+	 * Polls and dispatches due outbox emails under a distributed ShedLock lease.
+	 */
 	@Scheduled(fixedDelayString = "${mediq.mail.outbox.poll-delay}")
+	@SchedulerLock(name = "EMAIL_OUTBOX_RETRY", lockAtMostFor = "PT5M", lockAtLeastFor = "PT2S")
 	public void pollPendingEmails() {
 		outboxService.dispatchDueEmails();
 	}
