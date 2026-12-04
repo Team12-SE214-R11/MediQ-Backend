@@ -1,4 +1,4 @@
-package com.mediq.social;
+package com.mediq.social.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
