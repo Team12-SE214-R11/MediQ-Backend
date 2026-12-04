@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
@@ -47,10 +48,9 @@ public class Notification {
 	@Column(name = "related_id")
 	private UUID relatedId;
 
-	@Generated
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", nullable = false, length = 6)
-	private Status status;
+	private Status status = Status.UNREAD;
 
 	@Generated
 	@Column(name = "created_at", nullable = false, insertable = false, updatable = false)
@@ -72,6 +72,17 @@ public class Notification {
 		this.summary = summary;
 		this.relatedType = relatedType;
 		this.relatedId = relatedId;
+	}
+
+	public void markRead(Instant at) {
+		if (id == null) {
+			throw new IllegalStateException("Persist the notification before marking it read");
+		}
+		if (status == Status.READ) {
+			return;
+		}
+		readAt = Objects.requireNonNull(at, "at");
+		status = Status.READ;
 	}
 
 	public UUID getId() {
