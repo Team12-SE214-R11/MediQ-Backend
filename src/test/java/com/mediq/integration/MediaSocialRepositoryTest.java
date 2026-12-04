@@ -44,6 +44,8 @@ class MediaSocialRepositoryTest {
 	// PostgreSQL orders UUIDs by unsigned byte value.
 	private static final UUID LOW_ID = UUID.fromString("10000000-0000-4000-8000-000000000001");
 	private static final UUID HIGH_ID = UUID.fromString("f0000000-0000-4000-8000-000000000001");
+	private static final UUID LOW_REPLY_ID = UUID.fromString("10000000-0000-4000-8000-000000000002");
+	private static final UUID HIGH_REPLY_ID = UUID.fromString("f0000000-0000-4000-8000-000000000002");
 
 	@Container
 	private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
@@ -77,6 +79,7 @@ class MediaSocialRepositoryTest {
 	void findsLiveImagesByOwnerTypeAndId() {
 		UUID uploaderId = insertAccount();
 		UUID articleId = insertArticle(uploaderId);
+		// Reuse the UUID to isolate the owner-type predicate from the owner-ID predicate.
 		insertQuestion(articleId, uploaderId);
 		Image confirmed = confirmImage(uploaderId, Image.OwnerType.ARTICLE, articleId);
 		Image detached = confirmImage(uploaderId, Image.OwnerType.ARTICLE, articleId);
@@ -84,23 +87,29 @@ class MediaSocialRepositoryTest {
 		confirmImage(uploaderId, Image.OwnerType.QUESTION, articleId);
 		confirmImage(uploaderId, Image.OwnerType.ARTICLE, insertArticle(uploaderId));
 
-		sql.update("update images set status = 'DETACHED', detached_at = now() where id = ?", detached.getId());
-		sql.update("update images set status = 'SOFT_DELETED', deleted_at = now() where id = ?", deleted.getId());
+		Instant transitionAt = transactionTime();
+		detached.detach(transitionAt);
+		deleted.softDelete(transitionAt);
+		entityManager.flush();
 		entityManager.clear();
 
 		assertThat(images.findByOwnerTypeAndOwnerId(Image.OwnerType.ARTICLE, articleId))
 				.extracting(Image::getId).containsExactlyInAnyOrder(confirmed.getId(), detached.getId());
 		assertThat(images.findById(detached.getId())).get().satisfies(image -> {
 			assertThat(image.getStatus()).isEqualTo(Image.Status.DETACHED);
-			assertThat(image.getDetachedAt()).isNotNull();
+			assertThat(image.getDetachedAt()).isEqualTo(transitionAt);
 			assertThat(image.getUploadedAt()).isNotNull();
 			assertThat(image.getOriginalKey()).isEqualTo(detached.getOriginalKey());
 			assertThat(image.getSizeBytes()).isEqualTo(128L);
 		});
+		assertThat(images.findById(deleted.getId())).get().satisfies(image -> {
+			assertThat(image.getStatus()).isEqualTo(Image.Status.SOFT_DELETED);
+			assertThat(image.getDeletedAt()).isEqualTo(transitionAt);
+		});
 	}
 
 	@Test
-	void findsLiveArticleRootsAndDirectRepliesInDescendingOrder() {
+	void pagesLiveQuestionAndArticleRootsAndDirectRepliesOldestFirst() {
 		UUID authorId = insertAccount();
 		UUID articleId = insertArticle(authorId);
 		insertQuestion(articleId, authorId);
@@ -108,27 +117,71 @@ class MediaSocialRepositoryTest {
 		insertComment(HIGH_ID, authorId, null, articleId, null, TIE_TIME);
 		UUID olderRoot = insertComment(UUID.randomUUID(), authorId, null, articleId, null, EARLIER);
 		softDeleteComment(insertComment(UUID.randomUUID(), authorId, null, articleId, null, LATER));
-		insertComment(UUID.randomUUID(), authorId, articleId, null, null, LATER);
+		UUID questionRoot = insertComment(UUID.randomUUID(), authorId, articleId, null, null, LATER);
 		insertComment(UUID.randomUUID(), authorId, null, insertArticle(authorId), null, LATER);
 
-		UUID firstReply = insertComment(UUID.randomUUID(), authorId, null, articleId, HIGH_ID, LATER);
+		insertComment(LOW_REPLY_ID, authorId, null, articleId, HIGH_ID, TIE_TIME);
+		insertComment(HIGH_REPLY_ID, authorId, null, articleId, HIGH_ID, TIE_TIME);
 		UUID earlierReply = insertComment(UUID.randomUUID(), authorId, null, articleId, HIGH_ID, EARLIER);
 		softDeleteComment(insertComment(UUID.randomUUID(), authorId, null, articleId, HIGH_ID, LATER));
 		insertComment(UUID.randomUUID(), authorId, null, articleId, LOW_ID, LATER);
-		Comment nestedReply = comments.saveAndFlush(new Comment(authorId, null, articleId, firstReply, "Nested reply"));
+		Comment nestedReply = comments.saveAndFlush(Comment.onArticle(authorId, articleId, LOW_REPLY_ID, "Nested reply"));
 		assertThat(nestedReply.getRootType()).isEqualTo(Comment.RootType.ARTICLE);
 		assertThat(nestedReply.getRootId()).isEqualTo(articleId);
 		assertThat(nestedReply.getCreatedAt()).isNotNull();
 		entityManager.clear();
 
 		assertThat(comments.findRootCommentsByArticleId(articleId, Limit.of(10)))
-				.extracting(Comment::getId).containsExactly(HIGH_ID, LOW_ID, olderRoot);
+				.extracting(Comment::getId).containsExactly(olderRoot, LOW_ID, HIGH_ID);
 		assertThat(comments.findRootCommentsByArticleId(articleId, Limit.of(1)))
+				.extracting(Comment::getId).containsExactly(olderRoot);
+		assertThat(comments.findRootCommentsByQuestionId(articleId, Limit.of(10)))
+				.extracting(Comment::getId).containsExactly(questionRoot);
+		assertThat(comments.findRootCommentsAfter(Comment.RootType.ARTICLE, articleId, EARLIER, olderRoot, Limit.of(1)))
+				.extracting(Comment::getId).containsExactly(LOW_ID);
+		assertThat(comments.findRootCommentsAfter(Comment.RootType.ARTICLE, articleId, TIE_TIME, LOW_ID, Limit.of(10)))
 				.extracting(Comment::getId).containsExactly(HIGH_ID);
+		assertThat(comments.findRootCommentsAfter(Comment.RootType.QUESTION, articleId, TIE_TIME, LOW_ID, Limit.of(10)))
+				.extracting(Comment::getId).containsExactly(questionRoot);
 		assertThat(comments.findRepliesByParentCommentId(HIGH_ID, Limit.of(10)))
-				.extracting(Comment::getId).containsExactly(firstReply, earlierReply);
+				.extracting(Comment::getId).containsExactly(earlierReply, LOW_REPLY_ID, HIGH_REPLY_ID);
 		assertThat(comments.findRepliesByParentCommentId(HIGH_ID, Limit.of(1)))
-				.extracting(Comment::getId).containsExactly(firstReply);
+				.extracting(Comment::getId).containsExactly(earlierReply);
+		assertThat(comments.findRepliesByParentCommentIdAfter(HIGH_ID, EARLIER, earlierReply, Limit.of(1)))
+				.extracting(Comment::getId).containsExactly(LOW_REPLY_ID);
+		assertThat(comments.findRepliesByParentCommentIdAfter(HIGH_ID, TIE_TIME, LOW_REPLY_ID, Limit.of(10)))
+				.extracting(Comment::getId).containsExactly(HIGH_REPLY_ID);
+	}
+
+	@Test
+	void preservesCommentEditTimeOnScoreUpdatesAndRefreshesItOnContentEdits() {
+		UUID authorId = insertAccount();
+		UUID articleId = insertArticle(authorId);
+		Comment comment = comments.saveAndFlush(Comment.onArticle(authorId, articleId, null, "Original text"));
+		UUID commentId = comment.getId();
+		assertThat(comment.getUpdatedAt()).isNull();
+
+		comment.setScore(1);
+		entityManager.flush();
+		entityManager.refresh(comment);
+		assertThat(comment.getUpdatedAt()).isNull();
+
+		// now() is fixed within a PostgreSQL transaction, so seed an earlier timestamp for this assertion.
+		sql.update("update comments set updated_at = ? where id = ?", utc(EARLIER), commentId);
+		entityManager.refresh(comment);
+		assertThat(comments.incrementScore(commentId, 2)).isEqualTo(1);
+		entityManager.clear();
+		comment = comments.findById(commentId).orElseThrow();
+		assertThat(comment.getScore()).isEqualTo(3);
+		assertThat(comment.getUpdatedAt()).isEqualTo(EARLIER);
+
+		comment.setContent("Edited text");
+		entityManager.flush();
+		assertThat(comment.getUpdatedAt()).isEqualTo(transactionTime());
+		entityManager.clear();
+		Comment edited = comments.findById(commentId).orElseThrow();
+		assertThat(edited.getContent()).isEqualTo("Edited text");
+		assertThat(edited.getUpdatedAt()).isEqualTo(transactionTime());
 	}
 
 	@Test
@@ -162,6 +215,25 @@ class MediaSocialRepositoryTest {
 	}
 
 	@Test
+	void refreshesVoteTimestampWhenStateChanges() {
+		UUID accountId = insertAccount();
+		UUID articleId = insertArticle(accountId);
+		Vote vote = votes.saveAndFlush(new Vote(accountId, Vote.TargetType.ARTICLE, articleId));
+		UUID voteId = vote.getId();
+		assertThat(vote.getUpdatedAt()).isNull();
+		sql.update("update votes set updated_at = ? where id = ?", utc(EARLIER), voteId);
+		entityManager.refresh(vote);
+
+		vote.setState(Vote.State.UPVOTE);
+		entityManager.flush();
+		assertThat(vote.getUpdatedAt()).isEqualTo(transactionTime());
+		entityManager.clear();
+		Vote stored = votes.findById(voteId).orElseThrow();
+		assertThat(stored.getState()).isEqualTo(Vote.State.UPVOTE);
+		assertThat(stored.getUpdatedAt()).isEqualTo(transactionTime());
+	}
+
+	@Test
 	void pagesBookmarksWithStrictTimestampAndUuidCursor() {
 		UUID accountId = insertAccount();
 		UUID anotherAccountId = insertAccount();
@@ -189,10 +261,14 @@ class MediaSocialRepositoryTest {
 		assertThat(bookmarks.findByAccountIdAfter(accountId, TIE_TIME, LOW_ID, Limit.of(10)))
 				.extracting(Bookmark::getId).containsExactly(older.getId());
 		assertThat(bookmarks.findByAccountIdAfter(accountId, EARLIER, older.getId(), Limit.of(10))).isEmpty();
+		assertThat(bookmarks.existsByAccountIdAndTargetTypeAndTargetId(accountId, Bookmark.TargetType.ARTICLE, articleId))
+				.isTrue();
+		assertThat(bookmarks.existsByAccountIdAndTargetTypeAndTargetId(anotherAccountId, Bookmark.TargetType.ARTICLE,
+				older.getTargetId())).isFalse();
 	}
 
 	@Test
-	void persistsNotificationWithDatabaseGeneratedFields() {
+	void persistsNotificationAndPreservesFirstReadTime() {
 		UUID recipientId = insertAccount();
 		UUID actorId = insertAccount();
 		UUID articleId = insertArticle(recipientId);
@@ -215,6 +291,19 @@ class MediaSocialRepositoryTest {
 		assertThat(stored.getStatus()).isEqualTo(Notification.Status.UNREAD);
 		assertThat(stored.getCreatedAt()).isNotNull();
 		assertThat(stored.getReadAt()).isNull();
+
+		Instant firstReadAt = stored.getCreatedAt().plusSeconds(1);
+		stored.markRead(firstReadAt);
+		entityManager.flush();
+		entityManager.clear();
+		stored = entityManager.find(Notification.class, notification.getId());
+		assertThat(stored.getStatus()).isEqualTo(Notification.Status.READ);
+		assertThat(stored.getReadAt()).isEqualTo(firstReadAt);
+
+		stored.markRead(firstReadAt.plusSeconds(1));
+		entityManager.flush();
+		entityManager.clear();
+		assertThat(entityManager.find(Notification.class, notification.getId()).getReadAt()).isEqualTo(firstReadAt);
 	}
 
 	private UUID insertAccount() {
@@ -247,8 +336,8 @@ class MediaSocialRepositoryTest {
 		Image image = images.saveAndFlush(
 				new Image(uploaderId, key + "/original", key + "/display", key + "/thumbnail", "image/png", 128L));
 		assertThat(image.getStatus()).isEqualTo(Image.Status.PENDING);
-		sql.update("update images set owner_type = ?, owner_id = ?, status = 'CONFIRMED' where id = ?",
-				ownerType.name(), ownerId, image.getId());
+		image.confirm(ownerType, ownerId);
+		entityManager.flush();
 		return image;
 	}
 
@@ -261,10 +350,9 @@ class MediaSocialRepositoryTest {
 	}
 
 	private void softDeleteComment(UUID id) {
-		sql.update("""
-				update comments set status = 'DELETED', delete_reason = 'USER_DELETED', deleted_at = now()
-				where id = ?
-				""", id);
+		Comment comment = comments.findById(id).orElseThrow();
+		comment.softDelete(Comment.DeleteReason.USER_DELETED, transactionTime());
+		entityManager.flush();
 	}
 
 	private void insertBookmark(UUID id, UUID accountId, Bookmark.TargetType targetType, UUID targetId,
@@ -275,5 +363,9 @@ class MediaSocialRepositoryTest {
 
 	private static OffsetDateTime utc(Instant timestamp) {
 		return timestamp.atOffset(ZoneOffset.UTC);
+	}
+
+	private Instant transactionTime() {
+		return sql.queryForObject("select transaction_timestamp()", OffsetDateTime.class).toInstant();
 	}
 }
