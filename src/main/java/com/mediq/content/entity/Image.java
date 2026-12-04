@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
@@ -31,10 +32,9 @@ public class Image {
 	@Column(name = "owner_id")
 	private UUID ownerId;
 
-	@Generated
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", nullable = false, length = 16)
-	private Status status;
+	private Status status = Status.PENDING;
 
 	@Column(name = "original_key", nullable = false, updatable = false, length = 255)
 	private String originalKey;
@@ -72,6 +72,34 @@ public class Image {
 		this.thumbnailKey = thumbnailKey;
 		this.mimeType = mimeType;
 		this.sizeBytes = sizeBytes;
+	}
+
+	/** Attaches a persisted PENDING image. Flush this change before detaching or deleting it. */
+	public void confirm(OwnerType ownerType, UUID ownerId) {
+		if (id == null || status != Status.PENDING) {
+			throw new IllegalStateException("Only persisted pending images can be confirmed");
+		}
+		Objects.requireNonNull(ownerType, "ownerType");
+		Objects.requireNonNull(ownerId, "ownerId");
+		this.ownerType = ownerType;
+		this.ownerId = ownerId;
+		status = Status.CONFIRMED;
+	}
+
+	public void detach(Instant at) {
+		if (status != Status.CONFIRMED) {
+			throw new IllegalStateException("Only confirmed images can be detached");
+		}
+		detachedAt = Objects.requireNonNull(at, "at");
+		status = Status.DETACHED;
+	}
+
+	public void softDelete(Instant at) {
+		if (status != Status.CONFIRMED && status != Status.DETACHED) {
+			throw new IllegalStateException("Only confirmed or detached images can be soft-deleted");
+		}
+		deletedAt = Objects.requireNonNull(at, "at");
+		status = Status.SOFT_DELETED;
 	}
 
 	public UUID getId() {

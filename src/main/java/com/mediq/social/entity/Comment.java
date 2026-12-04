@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.DynamicUpdate;
@@ -37,6 +38,7 @@ public class Comment {
 	@Column(name = "parent_comment_id", updatable = false)
 	private UUID parentCommentId;
 
+	// PostgreSQL derives both root fields from the foreign keys when the row is inserted.
 	@Generated
 	@Enumerated(EnumType.STRING)
 	@Column(name = "root_type", nullable = false, insertable = false, updatable = false, length = 50)
@@ -74,12 +76,38 @@ public class Comment {
 	protected Comment() {
 	}
 
-	public Comment(UUID authorId, UUID questionId, UUID articleId, UUID parentCommentId, String content) {
-		this.authorId = authorId;
+	private Comment(UUID authorId, UUID questionId, UUID articleId, UUID parentCommentId, String content) {
+		this.authorId = Objects.requireNonNull(authorId, "authorId");
 		this.questionId = questionId;
 		this.articleId = articleId;
 		this.parentCommentId = parentCommentId;
-		this.content = content;
+		this.content = Objects.requireNonNull(content, "content");
+	}
+
+	public static Comment onQuestion(UUID authorId, UUID questionId, UUID parentCommentId, String content) {
+		return new Comment(authorId, Objects.requireNonNull(questionId, "questionId"), null, parentCommentId, content);
+	}
+
+	public static Comment onArticle(UUID authorId, UUID articleId, UUID parentCommentId, String content) {
+		return new Comment(authorId, null, Objects.requireNonNull(articleId, "articleId"), parentCommentId, content);
+	}
+
+	/** Soft-deletes this comment and lets the database assign cascade reasons to affected rows. */
+	public void softDelete(DeleteReason reason, Instant at) {
+		Objects.requireNonNull(reason, "reason");
+		Objects.requireNonNull(at, "at");
+		if (reason != DeleteReason.USER_DELETED && reason != DeleteReason.ADMIN_REMOVED) {
+			throw new IllegalArgumentException("Cascade delete reasons are assigned by the database");
+		}
+		if (id == null) {
+			throw new IllegalStateException("Persist the comment before soft-deleting it");
+		}
+		if (status == Status.DELETED) {
+			return;
+		}
+		deleteReason = reason;
+		deletedAt = at;
+		status = Status.DELETED;
 	}
 
 	public UUID getId() {

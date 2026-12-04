@@ -12,6 +12,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface BookmarkRepository extends JpaRepository<Bookmark, UUID> {
 
+	boolean existsByAccountIdAndTargetTypeAndTargetId(UUID accountId, Bookmark.TargetType targetType, UUID targetId);
+
 	List<Bookmark> findByAccountIdOrderByCreatedAtDescIdDesc(UUID accountId, Limit limit);
 
 	/** Continues the descending feed strictly after the cursor's (createdAt, id) position. */
