@@ -1,0 +1,165 @@
+package com.mediq.social;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.Instant;
+import java.util.UUID;
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.DynamicUpdate;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+@Entity
+@Table(name = "comments")
+// The updated_at trigger fires whenever a SQL UPDATE includes the content column.
+@DynamicUpdate
+public class Comment {
+
+	@Id
+	@Generated
+	@ColumnDefault("gen_random_uuid()")
+	@Column(name = "id", nullable = false, updatable = false)
+	private UUID id;
+
+	@Column(name = "author_id", nullable = false, updatable = false)
+	private UUID authorId;
+
+	@Column(name = "question_id", updatable = false)
+	private UUID questionId;
+
+	@Column(name = "article_id", updatable = false)
+	private UUID articleId;
+
+	@Column(name = "parent_comment_id", updatable = false)
+	private UUID parentCommentId;
+
+	@Generated
+	@Enumerated(EnumType.STRING)
+	@Column(name = "root_type", nullable = false, insertable = false, updatable = false, length = 50)
+	private RootType rootType;
+
+	@Generated
+	@Column(name = "root_id", nullable = false, insertable = false, updatable = false)
+	private UUID rootId;
+
+	@Column(name = "content", nullable = false, length = 2000)
+	private String content;
+
+	@Column(name = "score", nullable = false)
+	private int score;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "status", nullable = false, length = 10)
+	private Status status = Status.ACTIVE;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "delete_reason", length = 24)
+	private DeleteReason deleteReason;
+
+	@Generated
+	@Column(name = "created_at", nullable = false, insertable = false, updatable = false)
+	private Instant createdAt;
+
+	@Generated(event = EventType.UPDATE)
+	@Column(name = "updated_at", insertable = false, updatable = false)
+	private Instant updatedAt;
+
+	@Column(name = "deleted_at")
+	private Instant deletedAt;
+
+	protected Comment() {
+	}
+
+	public Comment(UUID authorId, UUID questionId, UUID articleId, UUID parentCommentId, String content) {
+		this.authorId = authorId;
+		this.questionId = questionId;
+		this.articleId = articleId;
+		this.parentCommentId = parentCommentId;
+		this.content = content;
+	}
+
+	public UUID getId() {
+		return id;
+	}
+
+	public UUID getAuthorId() {
+		return authorId;
+	}
+
+	public UUID getQuestionId() {
+		return questionId;
+	}
+
+	public UUID getArticleId() {
+		return articleId;
+	}
+
+	public UUID getParentCommentId() {
+		return parentCommentId;
+	}
+
+	public RootType getRootType() {
+		return rootType;
+	}
+
+	public UUID getRootId() {
+		return rootId;
+	}
+
+	public String getContent() {
+		return content;
+	}
+
+	public void setContent(String content) {
+		this.content = content;
+	}
+
+	public int getScore() {
+		return score;
+	}
+
+	public void setScore(int score) {
+		this.score = score;
+	}
+
+	public Status getStatus() {
+		return status;
+	}
+
+	public DeleteReason getDeleteReason() {
+		return deleteReason;
+	}
+
+	public Instant getCreatedAt() {
+		return createdAt;
+	}
+
+	public Instant getUpdatedAt() {
+		return updatedAt;
+	}
+
+	public Instant getDeletedAt() {
+		return deletedAt;
+	}
+
+	public enum RootType {
+		QUESTION,
+		ARTICLE
+	}
+
+	public enum Status {
+		ACTIVE,
+		DELETED
+	}
+
+	public enum DeleteReason {
+		USER_DELETED,
+		ADMIN_REMOVED,
+		CASCADE_FROM_ROOT,
+		CASCADE_FROM_PARENT
+	}
+}
