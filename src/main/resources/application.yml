@@ -37,6 +37,18 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${SPRING_DATA_REDIS_PASSWORD:}
 
+  mail:
+    host: ${SPRING_MAIL_HOST:localhost}
+    port: ${SPRING_MAIL_PORT:1025}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SPRING_MAIL_SMTP_AUTH:false}
+          starttls:
+            enable: ${SPRING_MAIL_STARTTLS:false}
+
 management:
   endpoints:
     web:
@@ -44,6 +56,12 @@ management:
         include: health
 
 mediq:
+  mail:
+    from: ${MEDIQ_MAIL_FROM:no-reply@mediq.health}
+    public-url: ${MEDIQ_PUBLIC_URL:https://localhost}
+    outbox:
+      poll-delay: 5s
+      batch-size: 20
   security:
     jwt:
       secret: ${MEDIQ_JWT_SECRET}
@@ -53,6 +71,12 @@ mediq:
       secure: ${MEDIQ_COOKIE_SECURE:false}
     cors:
       allowed-origins: ${MEDIQ_CORS_ALLOWED_ORIGINS:${MEDIQ_PUBLIC_URL:https://localhost},http://localhost:5173}
+    webauthn:
+      rp-id: ${MEDIQ_WEBAUTHN_RP_ID:localhost}
+      rp-name: ${MEDIQ_WEBAUTHN_RP_NAME:MediQ}
+      allowed-origins: ${MEDIQ_WEBAUTHN_ALLOWED_ORIGINS:${MEDIQ_CORS_ALLOWED_ORIGINS:${MEDIQ_PUBLIC_URL:https://localhost},http://localhost:5173,http://127.0.0.1:5173}}
+    admin:
+      totp-secret: ${MEDIQ_ADMIN_TOTP_SECRET:}
 
 minio:
   endpoint: ${MINIO_ENDPOINT:http://localhost:${MINIO_API_PORT:9000}}

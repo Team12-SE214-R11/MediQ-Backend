@@ -1,0 +1,194 @@
+package com.mediq.user.internal;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.mediq.security.Role;
+import com.mediq.user.Account;
+import com.mediq.user.AccountConflictException;
+import com.mediq.user.AccountRepository;
+import com.mediq.user.UserAccountService;
+import org.hibernate.exception.ConstraintViolationException;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class UserAccountServiceImpl implements UserAccountService {
+
+	static final short MAX_CONSECUTIVE_LOGIN_FAILURES = 5;
+	static final Duration LOGIN_LOCK_DURATION = Duration.ofMinutes(15);
+
+	private static final String EMAIL_UNIQUE_INDEX = "uq_accounts_email_active";
+	private static final String USERNAME_UNIQUE_INDEX = "uq_accounts_username_active";
+
+	private final AccountRepository accountRepository;
+	private final Clock clock;
+
+	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock) {
+		this.accountRepository = accountRepository;
+		this.clock = clock;
+	}
+
+	/** Checks active email uniqueness while ignoring soft-deleted accounts. */
+	@Override
+	@Transactional(readOnly = true)
+	public boolean existsActiveByEmail(String normalizedEmail) {
+		return accountRepository.existsByEmailAndDeletedAtIsNull(normalizedEmail);
+	}
+
+	/** Checks active username uniqueness while ignoring soft-deleted accounts. */
+	@Override
+	@Transactional(readOnly = true)
+	public boolean existsActiveByUsername(String normalizedUsername) {
+		return accountRepository.existsByUsernameAndDeletedAtIsNull(normalizedUsername);
+	}
+
+	/** Persists a new {@code NORMAL_USER} and maps concurrent unique index collisions to domain conflicts. */
+	@Override
+	@Transactional
+	public AccountAuthView registerNormalUser(String normalizedEmail, String normalizedUsername, String displayName,
+			String passwordHash) {
+		Account account = Account.createNormalUser(normalizedEmail, normalizedUsername, displayName, passwordHash,
+				clock.instant());
+		try {
+			Account saved = accountRepository.saveAndFlush(account);
+			return AccountMapper.toAuthView(saved);
+		}
+		catch (DataIntegrityViolationException ex) {
+			AccountConflictException.ConflictField conflict = identifyUniqueConflict(ex);
+			if (conflict != null) {
+				throw new AccountConflictException(conflict);
+			}
+			throw ex;
+		}
+	}
+
+	/** Finds an active or suspended account summary by normalized email. */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AccountAuthView> findActiveOrSuspendedByEmail(String normalizedEmail) {
+		return accountRepository.findByEmailAndDeletedAtIsNull(normalizedEmail).map(AccountMapper::toAuthView);
+	}
+
+	/** Finds an active or suspended account summary by account UUID. */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AccountAuthView> findActiveOrSuspendedById(UUID accountId) {
+		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toAuthView);
+	}
+
+	/** Loads full authentication credentials and lockout state by normalized email. */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AccountCredentialView> findCredentialsByEmail(String normalizedEmail) {
+		return accountRepository.findByEmailAndDeletedAtIsNull(normalizedEmail).map(AccountMapper::toCredentialView);
+	}
+
+	/** Loads full authentication credentials and lockout state by account UUID. */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AccountCredentialView> findCredentialsById(UUID accountId) {
+		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toCredentialView);
+	}
+
+	/** Loads full authentication credentials and 2FA state for the singleton {@code ADMIN} account. */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AccountCredentialView> findAdminCredentials() {
+		return accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).map(AccountMapper::toCredentialView);
+	}
+
+	/** Marks the target account's email as verified. */
+	@Override
+	@Transactional
+	public void markEmailVerified(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.markEmailVerified();
+		accountRepository.save(account);
+	}
+
+	/** Increments consecutive login failures in a dedicated transaction and locks sign-in at the 5th attempt. */
+	@Override
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public Optional<Instant> recordFailedLoginAttempt(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		Instant now = clock.instant();
+		account.recordFailedLogin(now, MAX_CONSECUTIVE_LOGIN_FAILURES, LOGIN_LOCK_DURATION);
+		accountRepository.save(account);
+		return Optional.ofNullable(account.getLockedUntil());
+	}
+
+	/** Clears failed login counters and temporary lock timestamps once authentication succeeds. */
+	@Override
+	@Transactional
+	public void clearLoginFailures(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.resetLoginFailures(clock.instant());
+		accountRepository.save(account);
+	}
+
+	/** Updates the account password hash and optionally clears any temporary login lockout. */
+	@Override
+	@Transactional
+	public void updatePasswordHash(UUID accountId, String newPasswordHash, boolean clearLoginFailures) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.updatePasswordHash(newPasswordHash, clock.instant(), clearLoginFailures);
+		accountRepository.save(account);
+	}
+
+	/** Stores the encrypted Base32 TOTP secret and activates 2FA for the account. */
+	@Override
+	@Transactional
+	public void enableTwoFactor(UUID accountId, String encryptedTotpSecret) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.enableTwoFactor(encryptedTotpSecret, clock.instant());
+		accountRepository.save(account);
+	}
+
+	/** Disables 2FA and removes the encrypted TOTP secret from the account. */
+	@Override
+	@Transactional
+	public void disableTwoFactor(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		account.disableTwoFactor(clock.instant());
+		accountRepository.save(account);
+	}
+
+	/** Inspects the PostgreSQL constraint cause chain to distinguish email vs username unique conflicts. */
+	private static AccountConflictException.ConflictField identifyUniqueConflict(DataIntegrityViolationException ex) {
+		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+			if (cause instanceof ConstraintViolationException cve && cve.getConstraintName() != null) {
+				String name = cve.getConstraintName().toLowerCase();
+				if (name.contains(EMAIL_UNIQUE_INDEX)) {
+					return AccountConflictException.ConflictField.EMAIL;
+				}
+				if (name.contains(USERNAME_UNIQUE_INDEX)) {
+					return AccountConflictException.ConflictField.USERNAME;
+				}
+			}
+			if (cause.getMessage() != null) {
+				String msg = cause.getMessage().toLowerCase();
+				if (msg.contains(EMAIL_UNIQUE_INDEX)) {
+					return AccountConflictException.ConflictField.EMAIL;
+				}
+				if (msg.contains(USERNAME_UNIQUE_INDEX)) {
+					return AccountConflictException.ConflictField.USERNAME;
+				}
+			}
+		}
+		return null;
+	}
+
+}
