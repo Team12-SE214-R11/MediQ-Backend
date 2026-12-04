@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -144,6 +145,15 @@ class AuthRegistrationVerificationIntegrationTest {
 
 		Account verified = accountRepository.findById(createdAccountId).orElseThrow();
 		assertThat(verified.isEmailVerified()).isTrue();
+
+		// Already-verified account gets the same generic 200 as unknown emails and no new email (anti-enumeration).
+		mvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "email": "%s" }
+					""".formatted(email)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.code").doesNotExist());
+		verify(mailAdapter, times(2)).send(anyString(), anyString(), anyString(), anyString());
 	}
 
 	private static String extractToken(String textBody) {

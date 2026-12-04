@@ -170,16 +170,9 @@ public class AuthServiceImpl implements AuthService {
 	public MessageResponse resendVerification(ResendVerificationRequest request) {
 		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
 		AccountAuthView account = userAccountService.findActiveOrSuspendedByEmail(normalizedEmail).orElse(null);
-		if (account == null) {
-			// Anti-enumeration (UC-AUTH-002.2 A1): return generic 200 without sending email.
+		if (account == null || account.status() == AccountStatus.SUSPENDED || account.emailVerified()) {
+			// Anti-enumeration (UC-AUTH-002.2 A1): unknown, suspended and already-verified emails all get the same 200, no email.
 			return AuthMapper.toResendAcceptedResponse();
-		}
-
-		if (account.status() == AccountStatus.SUSPENDED) {
-			throw suspendedException(account);
-		}
-		if (account.emailVerified()) {
-			throw new AppException(AuthErrorCode.EMAIL_ALREADY_VERIFIED);
 		}
 
 		OptionalLong retryAfter = resendRateLimiter.checkAndRecord(account.id());

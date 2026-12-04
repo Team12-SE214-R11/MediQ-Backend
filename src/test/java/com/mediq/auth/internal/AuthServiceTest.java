@@ -251,10 +251,15 @@ class AuthServiceTest {
 		when(userAccountService.findActiveOrSuspendedByEmail("verified@example.test"))
 			.thenReturn(Optional.of(new AccountAuthView(accountId, "verified@example.test", "u1", "U1",
 					Role.NORMAL_USER, AccountStatus.ACTIVE, true, null, null)));
-		assertThatThrownBy(() -> authService.resendVerification(new ResendVerificationRequest("verified@example.test")))
-			.isInstanceOf(AppException.class)
-			.extracting("errorCode")
-			.isEqualTo(AuthErrorCode.EMAIL_ALREADY_VERIFIED);
+		assertThat(authService.resendVerification(new ResendVerificationRequest("verified@example.test")).message())
+			.isEqualTo(AuthMapper.RESEND_ACCEPTED_MESSAGE);
+
+		when(userAccountService.findActiveOrSuspendedByEmail("suspended@example.test"))
+			.thenReturn(Optional.of(new AccountAuthView(accountId, "suspended@example.test", "u3", "U3",
+					Role.NORMAL_USER, AccountStatus.SUSPENDED, false, null, null)));
+		assertThat(authService.resendVerification(new ResendVerificationRequest("suspended@example.test")).message())
+			.isEqualTo(AuthMapper.RESEND_ACCEPTED_MESSAGE);
+		verifyNoInteractions(resendRateLimiter, verificationTokenRepository, emailOutboxService);
 
 		when(userAccountService.findActiveOrSuspendedByEmail("pending@example.test"))
 			.thenReturn(Optional.of(new AccountAuthView(accountId, "pending@example.test", "u2", "U2",
