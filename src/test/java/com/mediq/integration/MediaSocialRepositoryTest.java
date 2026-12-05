@@ -1,6 +1,7 @@
 package com.mediq.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -182,6 +183,62 @@ class MediaSocialRepositoryTest {
 		Comment edited = comments.findById(commentId).orElseThrow();
 		assertThat(edited.getContent()).isEqualTo("Edited text");
 		assertThat(edited.getUpdatedAt()).isEqualTo(transactionTime());
+	}
+
+	@Test
+	void softDeleteKeepsEditTimeBlocksEditsAndCascadesReasonsInDatabase() {
+		UUID authorId = insertAccount();
+		UUID articleId = insertArticle(authorId);
+		UUID parent = insertComment(UUID.randomUUID(), authorId, null, articleId, null, EARLIER);
+		UUID child = insertComment(UUID.randomUUID(), authorId, null, articleId, parent, EARLIER);
+		UUID grandchild = insertComment(UUID.randomUUID(), authorId, null, articleId, child, EARLIER);
+		UUID sibling = insertComment(UUID.randomUUID(), authorId, null, articleId, null, EARLIER);
+		sql.update("update comments set updated_at = ? where id = ?", utc(EARLIER), parent);
+		entityManager.clear();
+
+		Instant deletedAt = transactionTime();
+		comments.findById(parent).orElseThrow().softDelete(Comment.DeleteReason.USER_DELETED, deletedAt);
+		entityManager.flush();
+		entityManager.clear();
+
+		Comment deletedParent = comments.findById(parent).orElseThrow();
+		assertThat(deletedParent.getStatus()).isEqualTo(Comment.Status.DELETED);
+		assertThat(deletedParent.getDeleteReason()).isEqualTo(Comment.DeleteReason.USER_DELETED);
+		assertThat(deletedParent.getDeletedAt()).isEqualTo(deletedAt);
+		assertThat(deletedParent.getUpdatedAt()).isEqualTo(EARLIER);
+		for (UUID descendant : List.of(child, grandchild)) {
+			Comment cascaded = comments.findById(descendant).orElseThrow();
+			assertThat(cascaded.getStatus()).isEqualTo(Comment.Status.DELETED);
+			assertThat(cascaded.getDeleteReason()).isEqualTo(Comment.DeleteReason.CASCADE_FROM_PARENT);
+			assertThat(cascaded.getDeletedAt()).isEqualTo(deletedAt);
+		}
+		assertThat(comments.findById(sibling).orElseThrow().getStatus()).isEqualTo(Comment.Status.ACTIVE);
+		assertThatThrownBy(() -> deletedParent.setContent("Edited after delete"))
+				.isInstanceOf(IllegalStateException.class);
+	}
+
+	@Test
+	void rootDeletionCascadesDeleteReasonToCommentsInDatabase() {
+		UUID authorId = insertAccount();
+		UUID articleId = insertArticle(authorId);
+		UUID root = insertComment(UUID.randomUUID(), authorId, null, articleId, null, EARLIER);
+		UUID reply = insertComment(UUID.randomUUID(), authorId, null, articleId, root, EARLIER);
+		UUID otherArticleComment = insertComment(UUID.randomUUID(), authorId, null, insertArticle(authorId), null,
+				EARLIER);
+
+		sql.update("update articles set status = 'DELETED', delete_reason = 'USER_DELETED', deleted_at = now() "
+				+ "where id = ?", articleId);
+		entityManager.clear();
+
+		for (UUID id : List.of(root, reply)) {
+			Comment cascaded = comments.findById(id).orElseThrow();
+			assertThat(cascaded.getStatus()).isEqualTo(Comment.Status.DELETED);
+			assertThat(cascaded.getDeleteReason()).isEqualTo(Comment.DeleteReason.CASCADE_FROM_ROOT);
+			assertThat(cascaded.getDeletedAt()).isNotNull();
+		}
+		assertThat(comments.findById(otherArticleComment).orElseThrow().getStatus())
+				.isEqualTo(Comment.Status.ACTIVE);
+		assertThat(comments.findRootCommentsByArticleId(articleId, Limit.of(10))).isEmpty();
 	}
 
 	@Test
