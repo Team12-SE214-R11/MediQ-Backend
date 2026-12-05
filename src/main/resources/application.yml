@@ -37,6 +37,12 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${SPRING_DATA_REDIS_PASSWORD:}
 
+  # Spring defaults to 1 MB per file; images are at most 10 MB (CI-05). Nginx allows 11 MB for the envelope.
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
+
   mail:
     host: ${SPRING_MAIL_HOST:localhost}
     port: ${SPRING_MAIL_PORT:1025}
@@ -56,6 +62,10 @@ management:
         include: health
 
 mediq:
+  storage:
+    # Where browsers reach the public bucket. Production: Nginx serves it under /media. Local without Nginx:
+    # MEDIQ_MEDIA_BASE_URL=http://localhost:9000/mediq-public
+    public-base-url: ${MEDIQ_MEDIA_BASE_URL:${MEDIQ_PUBLIC_URL:https://localhost}/media}
   mail:
     from: ${MEDIQ_MAIL_FROM:no-reply@mediq.health}
     public-url: ${MEDIQ_PUBLIC_URL:https://localhost}

@@ -19,9 +19,31 @@ public class EmailTemplateRenderer {
 
 	private final Map<MailTemplate, String> htmlTemplates = new EnumMap<>(MailTemplate.class);
 
+	private final String accountDeletedHtml;
+
 	public EmailTemplateRenderer() {
 		htmlTemplates.put(MailTemplate.EMAIL_VERIFICATION, loadTemplate("templates/mail/email-verification.html"));
 		htmlTemplates.put(MailTemplate.PASSWORD_RESET, loadTemplate("templates/mail/password-reset.html"));
+		accountDeletedHtml = loadTemplate("templates/mail/account-deleted.html");
+	}
+
+	/**
+	 * EM-03, the confirmation sent to the old address after an account is deleted. Rendered on demand rather than from
+	 * an outbox row: the address must not be stored for retry (UC-USR-004 E7), so this template has no
+	 * {@link MailTemplate} constant.
+	 */
+	public RenderedEmail renderAccountDeleted(String displayName) {
+		String subject = "[MediQ] Tài khoản của bạn đã được xoá";
+		String text = """
+				Xin chào %s,
+
+				Tài khoản MediQ của bạn đã được xoá theo yêu cầu của bạn.
+				Thông tin cá nhân đã bị xoá vĩnh viễn; các bài viết và bình luận bạn đã đăng được giữ lại dưới tên "Deleted MediQ user".
+				Thao tác này không thể khôi phục. Bạn có thể đăng ký tài khoản mới bất cứ lúc nào.
+
+				Nếu bạn không thực hiện yêu cầu này, vui lòng liên hệ quản trị viên MediQ ngay.
+				""".formatted(displayName);
+		return new RenderedEmail(subject, accountDeletedHtml.replace("{{displayName}}", HtmlUtils.htmlEscape(displayName)), text);
 	}
 
 	public RenderedEmail render(EmailOutbox entry) {

@@ -1,4 +1,4 @@
-package com.mediq.auth.dto;
+package com.mediq.common.api;
 
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
