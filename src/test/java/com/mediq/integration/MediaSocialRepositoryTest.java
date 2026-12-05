@@ -161,9 +161,9 @@ class MediaSocialRepositoryTest {
 		UUID commentId = comment.getId();
 		assertThat(comment.getUpdatedAt()).isNull();
 
-		comment.setScore(1);
-		entityManager.flush();
+		assertThat(comments.incrementScore(commentId, 1)).isEqualTo(1);
 		entityManager.refresh(comment);
+		assertThat(comment.getScore()).isEqualTo(1);
 		assertThat(comment.getUpdatedAt()).isNull();
 
 		// now() is fixed within a PostgreSQL transaction, so seed an earlier timestamp for this assertion.

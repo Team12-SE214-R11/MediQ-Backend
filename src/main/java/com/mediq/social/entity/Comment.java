@@ -143,15 +143,15 @@ public class Comment {
 	}
 
 	public void setContent(String content) {
-		this.content = content;
+		if (status == Status.DELETED) {
+			throw new IllegalStateException("A deleted comment cannot be edited");
+		}
+		this.content = Objects.requireNonNull(content, "content");
 	}
 
+	/** Read-only: change the score with {@code CommentRepository.incrementScore} so concurrent votes are not lost. */
 	public int getScore() {
 		return score;
-	}
-
-	public void setScore(int score) {
-		this.score = score;
 	}
 
 	public Status getStatus() {
