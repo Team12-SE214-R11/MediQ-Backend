@@ -43,6 +43,7 @@ import com.mediq.common.api.FieldErrorCode;
 import com.mediq.common.api.FieldErrorItem;
 import com.mediq.common.api.MessageResponse;
 import com.mediq.common.mail.EmailOutboxService;
+import com.mediq.security.PasswordConfirmationLimiter;
 import com.mediq.security.Role;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountStatus;
@@ -75,6 +76,7 @@ public class AuthServiceImpl implements AuthService {
 	private final TwoFactorStateStore twoFactorStateStore;
 	private final PasskeyService passkeyService;
 	private final PasswordEncoder passwordEncoder;
+	private final PasswordConfirmationLimiter passwordConfirmationLimiter;
 	private final Clock clock;
 
 	public AuthServiceImpl(UserAccountService userAccountService,
@@ -82,7 +84,8 @@ public class AuthServiceImpl implements AuthService {
 			PasswordResetTokenRepository passwordResetTokenRepository, RefreshSessionService refreshSessionService,
 			EmailOutboxService emailOutboxService, ResendVerificationRateLimiter resendRateLimiter,
 			TotpService totpService, TotpSecretCipher totpSecretCipher, TwoFactorStateStore twoFactorStateStore,
-			PasskeyService passkeyService, PasswordEncoder passwordEncoder, Clock clock) {
+			PasskeyService passkeyService, PasswordEncoder passwordEncoder,
+			PasswordConfirmationLimiter passwordConfirmationLimiter, Clock clock) {
 		this.userAccountService = userAccountService;
 		this.verificationTokenRepository = verificationTokenRepository;
 		this.passwordResetTokenRepository = passwordResetTokenRepository;
@@ -94,6 +97,7 @@ public class AuthServiceImpl implements AuthService {
 		this.twoFactorStateStore = twoFactorStateStore;
 		this.passkeyService = passkeyService;
 		this.passwordEncoder = passwordEncoder;
+		this.passwordConfirmationLimiter = passwordConfirmationLimiter;
 		this.clock = clock;
 	}
 
@@ -312,9 +316,16 @@ public class AuthServiceImpl implements AuthService {
 		}
 
 		UUID currentFamilyId = refreshSessionService.requireActiveSessionFamily(accountId, currentRefreshToken);
+		OptionalLong blockedFor = passwordConfirmationLimiter.retryAfterSeconds(accountId);
+		if (blockedFor.isPresent()) {
+			throw AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS,
+					Map.of("retryAfterSeconds", blockedFor.getAsLong()));
+		}
 		if (!passwordEncoder.matches(request.currentPassword(), account.passwordHash())) {
+			passwordConfirmationLimiter.recordFailure(accountId);
 			throw new AppException(UserErrorCode.INVALID_PASSWORD);
 		}
+		passwordConfirmationLimiter.reset(accountId);
 
 		Instant now = clock.instant();
 		userAccountService.updatePasswordHash(accountId, passwordEncoder.encode(request.newPassword()), false, false);

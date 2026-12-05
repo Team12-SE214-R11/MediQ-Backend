@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 import com.mediq.common.api.AppException;
@@ -24,6 +25,7 @@ import com.mediq.common.mail.EmailTemplateRenderer;
 import com.mediq.common.mail.MailAdapter;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.common.storage.StorageException;
+import com.mediq.security.PasswordConfirmationLimiter;
 import com.mediq.security.Role;
 import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.internal.AccountDeletionServiceImpl;
@@ -64,6 +66,9 @@ class AccountDeletionServiceImplTest {
 	@Mock
 	private MailAdapter mailAdapter;
 
+	@Mock
+	private PasswordConfirmationLimiter passwordConfirmationLimiter;
+
 	private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
 	private final EmailTemplateRenderer renderer = new EmailTemplateRenderer();
 
@@ -73,7 +78,8 @@ class AccountDeletionServiceImplTest {
 	void setUp() {
 		service = new AccountDeletionServiceImpl(accountRepository, passwordEncoder,
 				TransactionOperations.withoutTransaction(), List.of(participant), tokenRevocationStore,
-				revocationLookup, storage, mailAdapter, renderer, Clock.fixed(NOW, ZoneOffset.UTC));
+				revocationLookup, storage, mailAdapter, renderer, passwordConfirmationLimiter,
+				Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	private Account member(Role role) {
@@ -150,8 +156,37 @@ class AccountDeletionServiceImplTest {
 					ex -> assertThat(ex.getErrorCode()).isEqualTo(UserErrorCode.INVALID_PASSWORD));
 
 		assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+		verify(passwordConfirmationLimiter).recordFailure(account.getId());
 		verify(accountRepository, never()).saveAndFlush(any());
 		verifyNoInteractions(participant, tokenRevocationStore, mailAdapter, storage);
+	}
+
+	@Test
+	void aBlockedAccountGets429WithoutAnyPasswordCheckOrChange() {
+		Account account = member(Role.NORMAL_USER);
+		found(account);
+		when(passwordConfirmationLimiter.retryAfterSeconds(account.getId())).thenReturn(OptionalLong.of(300L));
+
+		assertThatThrownBy(() -> service.deleteOwnAccount(account.getId(), PASSWORD))
+			.isInstanceOfSatisfying(AppException.class, ex -> {
+				assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.TOO_MANY_REQUESTS);
+				assertThat(ex.getDetails()).containsEntry("retryAfterSeconds", 300L);
+			});
+
+		assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+		verify(passwordConfirmationLimiter, never()).recordFailure(any());
+		verify(passwordConfirmationLimiter, never()).reset(any());
+		verify(accountRepository, never()).saveAndFlush(any());
+		verifyNoInteractions(participant, tokenRevocationStore, mailAdapter, storage);
+	}
+
+	@Test
+	void theRightPasswordClearsEarlierFailures() {
+		Account account = member(Role.NORMAL_USER);
+		found(account);
+		service.deleteOwnAccount(account.getId(), PASSWORD);
+
+		verify(passwordConfirmationLimiter).reset(account.getId());
 	}
 
 	@Test

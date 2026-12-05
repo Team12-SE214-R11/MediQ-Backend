@@ -46,6 +46,7 @@ import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.FieldErrorCode;
 import com.mediq.common.api.MessageResponse;
 import com.mediq.common.mail.EmailOutboxService;
+import com.mediq.security.PasswordConfirmationLimiter;
 import com.mediq.security.Role;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountStatus;
@@ -87,6 +88,9 @@ class AuthServiceTest {
 	private ResendVerificationRateLimiter resendRateLimiter;
 
 	@Mock
+	private PasswordConfirmationLimiter passwordConfirmationLimiter;
+
+	@Mock
 	private TotpService totpService;
 
 	@Mock
@@ -107,7 +111,8 @@ class AuthServiceTest {
 	void setUp() {
 		authService = new AuthServiceImpl(userAccountService, verificationTokenRepository, passwordResetTokenRepository,
 				refreshSessionService, emailOutboxService, resendRateLimiter, totpService, totpSecretCipher,
-				twoFactorStateStore, passkeyService, passwordEncoder, Clock.fixed(NOW, ZoneOffset.UTC));
+				twoFactorStateStore, passkeyService, passwordEncoder, passwordConfirmationLimiter,
+				Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	@Test
@@ -459,6 +464,7 @@ class AuthServiceTest {
 			.isInstanceOf(AppException.class)
 			.extracting("errorCode")
 			.isEqualTo(UserErrorCode.INVALID_PASSWORD);
+		verify(passwordConfirmationLimiter).recordFailure(accountId);
 		verify(userAccountService, never()).updatePasswordHash(any(), any(), eq(false), eq(false));
 		verify(refreshSessionService, never()).revokeOtherFamilies(any(), any(), any());
 
@@ -467,6 +473,29 @@ class AuthServiceTest {
 		authService.changePassword(accountId, "rt", new ChangePasswordRequest("MediQ2026!", "MediQ2026!New"));
 		verify(userAccountService).updatePasswordHash(accountId, "new-hash", false, false);
 		verify(refreshSessionService).revokeOtherFamilies(accountId, currentFamilyId, NOW);
+		verify(passwordConfirmationLimiter).reset(accountId);
+	}
+
+	@Test
+	void changePasswordIsRefusedWith429WhileTheAccountIsBlockedAndNeverChecksThePassword() {
+		UUID accountId = UUID.randomUUID();
+		AccountCredentialView user = new AccountCredentialView(accountId, "duy@example.test", "duy_nguyen",
+				"Nguyễn Duy", Role.NORMAL_USER, AccountStatus.ACTIVE, true, false, null, "current-hash", (short) 0,
+				null, null, null);
+		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(user));
+		when(refreshSessionService.requireActiveSessionFamily(accountId, "rt")).thenReturn(UUID.randomUUID());
+		when(passwordConfirmationLimiter.retryAfterSeconds(accountId)).thenReturn(OptionalLong.of(120L));
+
+		assertThatThrownBy(() -> authService.changePassword(accountId, "rt",
+				new ChangePasswordRequest("MediQ2026!", "MediQ2026!New")))
+			.isInstanceOfSatisfying(AppException.class, ex -> {
+				assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.TOO_MANY_REQUESTS);
+				assertThat(ex.getDetails()).containsEntry("retryAfterSeconds", 120L);
+			});
+
+		verifyNoInteractions(passwordEncoder);
+		verify(passwordConfirmationLimiter, never()).recordFailure(any());
+		verify(userAccountService, never()).updatePasswordHash(any(), any(), eq(false), eq(false));
 	}
 
 	@Test
