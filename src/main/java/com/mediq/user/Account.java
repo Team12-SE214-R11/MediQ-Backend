@@ -22,6 +22,12 @@ import jakarta.persistence.Table;
 @Table(name = "accounts")
 public class Account {
 
+	/** Author name shown for deleted members (BR-26); required by {@code chk_accounts_deleted_scrubbed}. */
+	public static final String DELETED_DISPLAY_NAME = "Deleted MediQ user";
+
+	/** Generic username of a deleted account (BR-25b); free of personal data and not unique among deleted rows. */
+	public static final String DELETED_USERNAME = "deleted_user";
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
@@ -161,6 +167,50 @@ public class Account {
 		this.suspensionReason = reason;
 		this.tokenValidAfter = now;
 		this.updatedAt = now;
+	}
+
+	/**
+	 * Anonymises and deletes the account in one step (BR-24, BR-25): the row stays so authored content keeps a stable
+	 * author, but every personal field is scrubbed to satisfy {@code chk_accounts_deleted_scrubbed}. Email and username
+	 * are released because the unique indexes only cover rows with {@code deleted_at IS NULL}.
+	 */
+	public void markDeleted(Instant now) {
+		this.status = AccountStatus.DELETED;
+		this.deletedAt = now;
+		this.email = null;
+		this.passwordHash = null;
+		this.totpSecret = null;
+		this.twoFactorEnabled = false;
+		this.bio = null;
+		this.avatarKey = null;
+		this.displayName = DELETED_DISPLAY_NAME;
+		this.username = DELETED_USERNAME;
+		this.suspendedUntil = null;
+		this.suspensionReason = null;
+		this.lockedUntil = null;
+		this.failedLoginCount = 0;
+		this.tokenValidAfter = now;
+		this.updatedAt = now;
+	}
+
+	/** Replaces the public display name (UC-USR-001.2). Callers pass an already validated, trimmed value. */
+	public void changeDisplayName(String displayName) {
+		this.displayName = displayName;
+	}
+
+	/** Replaces the bio; an empty string means the member cleared it (UC-USR-001.2). */
+	public void changeBio(String bio) {
+		this.bio = bio;
+	}
+
+	/**
+	 * Points the account at a new avatar object prefix and returns the previous prefix, or null when there was none
+	 * (UC-USR-003.1).
+	 */
+	public String replaceAvatarKey(String avatarKey) {
+		String previous = this.avatarKey;
+		this.avatarKey = avatarKey;
+		return previous;
 	}
 
 	/** Enables TOTP 2FA using an application-layer encrypted Base32 secret (UC-AUTH-007.1). */
