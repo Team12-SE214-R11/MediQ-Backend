@@ -1,5 +1,6 @@
 package com.mediq.auth.dto;
 
+import com.mediq.common.api.ValidDisplayName;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;

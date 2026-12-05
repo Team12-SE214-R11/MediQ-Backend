@@ -1,4 +1,4 @@
-package com.mediq.auth.dto;
+package com.mediq.common.api;
 
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
