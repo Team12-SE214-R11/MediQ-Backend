@@ -20,7 +20,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
-import com.mediq.user.Account;
+import com.mediq.user.entity.Account;
 import com.mediq.user.AccountRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

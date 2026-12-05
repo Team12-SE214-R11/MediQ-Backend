@@ -1,5 +1,6 @@
 package com.mediq.common.mail;
 
+import com.mediq.common.mail.entity.EmailOutbox;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;

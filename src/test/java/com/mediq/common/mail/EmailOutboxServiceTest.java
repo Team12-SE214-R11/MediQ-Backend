@@ -1,5 +1,6 @@
 package com.mediq.common.mail;
 
+import com.mediq.common.mail.entity.EmailOutbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;

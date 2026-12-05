@@ -1,5 +1,6 @@
 package com.mediq.common.mail;
 
+import com.mediq.common.mail.entity.EmailOutbox;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;

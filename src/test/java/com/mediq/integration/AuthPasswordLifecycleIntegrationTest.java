@@ -16,7 +16,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.mediq.common.mail.MailAdapter;
-import com.mediq.user.Account;
+import com.mediq.user.entity.Account;
 import com.mediq.user.AccountRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;

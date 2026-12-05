@@ -19,7 +19,7 @@ import java.util.UUID;
 import com.mediq.auth.AuthErrorCode;
 import com.mediq.auth.AuthService.ClientMetadata;
 import com.mediq.auth.AuthService.SessionTokenPair;
-import com.mediq.auth.Passkey;
+import com.mediq.auth.entity.Passkey;
 import com.mediq.auth.PasskeyRepository;
 import com.mediq.auth.WebAuthnChallengeStore;
 import com.mediq.auth.dto.AssertionCredentialPayload;

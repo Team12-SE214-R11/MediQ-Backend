@@ -1,6 +1,6 @@
 package com.mediq.user.internal;
 
-import com.mediq.user.Account;
+import com.mediq.user.entity.Account;
 import com.mediq.user.UserAccountService.AccountAuthView;
 import com.mediq.user.UserAccountService.AccountCredentialView;
 

@@ -13,7 +13,7 @@ import com.mediq.common.mail.MailAdapter;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.security.Role;
 import com.mediq.security.TokenRevocationStore;
-import com.mediq.user.Account;
+import com.mediq.user.entity.Account;
 import com.mediq.user.AccountDeletionParticipant;
 import com.mediq.user.AccountDeletionService;
 import com.mediq.user.AccountRepository;

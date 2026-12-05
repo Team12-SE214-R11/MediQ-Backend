@@ -1,5 +1,6 @@
 package com.mediq.auth;
 
+import com.mediq.auth.entity.PasswordResetToken;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;

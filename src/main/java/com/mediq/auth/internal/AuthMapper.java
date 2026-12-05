@@ -5,7 +5,7 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 
-import com.mediq.auth.Passkey;
+import com.mediq.auth.entity.Passkey;
 import com.mediq.auth.dto.PasskeyChallengeOptions.AuthenticatorSelection;
 import com.mediq.auth.dto.PasskeyChallengeOptions.CredentialDescriptor;
 import com.mediq.auth.dto.PasskeyChallengeOptions.LoginOptionsResponse;

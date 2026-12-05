@@ -1,4 +1,4 @@
-package com.mediq.auth;
+package com.mediq.auth.entity;
 
 import java.time.Instant;
 import java.util.UUID;

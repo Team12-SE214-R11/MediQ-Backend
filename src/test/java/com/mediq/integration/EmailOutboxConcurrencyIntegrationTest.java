@@ -15,7 +15,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.mediq.common.mail.EmailOutbox;
+import com.mediq.common.mail.entity.EmailOutbox;
 import com.mediq.common.mail.EmailOutboxRepository;
 import com.mediq.common.mail.EmailOutboxService;
 import com.mediq.common.mail.EmailOutboxStatus;

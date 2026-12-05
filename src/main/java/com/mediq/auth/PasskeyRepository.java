@@ -1,5 +1,6 @@
 package com.mediq.auth;
 
+import com.mediq.auth.entity.Passkey;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;

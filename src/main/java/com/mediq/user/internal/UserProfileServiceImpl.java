@@ -8,7 +8,7 @@ import com.mediq.common.storage.ImageVariantProcessor;
 import com.mediq.common.storage.ImageVariantProcessor.ProcessedImage;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.security.Role;
-import com.mediq.user.Account;
+import com.mediq.user.entity.Account;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.DoctorBadgeLookup;
 import com.mediq.user.DoctorBadgeLookup.DoctorBadge;

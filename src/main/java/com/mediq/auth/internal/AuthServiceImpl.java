@@ -13,9 +13,9 @@ import java.util.UUID;
 
 import com.mediq.auth.AuthErrorCode;
 import com.mediq.auth.AuthService;
-import com.mediq.auth.EmailVerificationToken;
+import com.mediq.auth.entity.EmailVerificationToken;
 import com.mediq.auth.EmailVerificationTokenRepository;
-import com.mediq.auth.PasswordResetToken;
+import com.mediq.auth.entity.PasswordResetToken;
 import com.mediq.auth.PasswordResetTokenRepository;
 import com.mediq.auth.ResendVerificationRateLimiter;
 import com.mediq.auth.TwoFactorStateStore;

@@ -1,5 +1,6 @@
 package com.mediq.user;
 
+import com.mediq.user.entity.Account;
 import java.util.Optional;
 import java.util.UUID;
 

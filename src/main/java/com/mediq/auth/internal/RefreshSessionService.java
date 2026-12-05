@@ -6,7 +6,7 @@ import java.util.UUID;
 
 import com.mediq.auth.AuthService.ClientMetadata;
 import com.mediq.auth.AuthService.SessionTokenPair;
-import com.mediq.auth.RefreshToken;
+import com.mediq.auth.entity.RefreshToken;
 import com.mediq.auth.RefreshTokenRepository;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
