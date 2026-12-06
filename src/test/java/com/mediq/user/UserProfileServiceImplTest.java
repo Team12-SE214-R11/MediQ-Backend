@@ -1,6 +1,5 @@
 package com.mediq.user;
 
-import com.mediq.user.entity.Account;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -32,6 +31,7 @@ import com.mediq.common.storage.StorageException;
 import com.mediq.security.Role;
 import com.mediq.user.DoctorBadgeLookup.DoctorBadge;
 import com.mediq.user.dto.PublicProfile;
+import com.mediq.user.entity.Account;
 import com.mediq.user.internal.UserProfileServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

@@ -7,7 +7,6 @@ import java.util.UUID;
 
 import com.mediq.common.mail.EmailOutboxStatus;
 import com.mediq.common.mail.MailTemplate;
-
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

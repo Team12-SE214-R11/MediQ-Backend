@@ -1,10 +1,10 @@
 package com.mediq.user;
 
-import com.mediq.user.entity.Account;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.security.Role;
+import com.mediq.user.entity.Account;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 

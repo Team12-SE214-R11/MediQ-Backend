@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 
-import com.mediq.auth.entity.Passkey;
 import com.mediq.auth.dto.PasskeyChallengeOptions.AuthenticatorSelection;
 import com.mediq.auth.dto.PasskeyChallengeOptions.CredentialDescriptor;
 import com.mediq.auth.dto.PasskeyChallengeOptions.LoginOptionsResponse;
@@ -23,6 +22,7 @@ import com.mediq.auth.dto.RegisterResponse;
 import com.mediq.auth.dto.SessionResponse;
 import com.mediq.auth.dto.TwoFactorAction;
 import com.mediq.auth.dto.TwoFactorResponse;
+import com.mediq.auth.entity.Passkey;
 import com.mediq.common.api.MessageResponse;
 import com.mediq.security.JwtTokenProvider.IssuedAccessToken;
 import com.mediq.user.UserAccountService.AccountAuthView;

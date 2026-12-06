@@ -1,8 +1,8 @@
 package com.mediq.user.internal;
 
-import com.mediq.user.entity.Account;
 import com.mediq.user.UserAccountService.AccountAuthView;
 import com.mediq.user.UserAccountService.AccountCredentialView;
+import com.mediq.user.entity.Account;
 
 /** Maps {@link Account} entities to {@code user} service/API DTO views. */
 final class AccountMapper {

@@ -1,9 +1,10 @@
 package com.mediq.auth;
 
-import com.mediq.auth.entity.EmailVerificationToken;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+
+import com.mediq.auth.entity.EmailVerificationToken;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;

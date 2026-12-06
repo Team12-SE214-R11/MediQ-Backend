@@ -1,6 +1,5 @@
 package com.mediq.common.mail;
 
-import com.mediq.common.mail.entity.EmailOutbox;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -10,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.mediq.common.mail.entity.EmailOutbox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

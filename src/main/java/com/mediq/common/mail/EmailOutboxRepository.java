@@ -1,9 +1,10 @@
 package com.mediq.common.mail;
 
-import com.mediq.common.mail.entity.EmailOutbox;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+
+import com.mediq.common.mail.entity.EmailOutbox;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
