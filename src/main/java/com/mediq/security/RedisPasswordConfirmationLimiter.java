@@ -13,9 +13,10 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * Redis-backed {@link PasswordConfirmationLimiter}: at most {@value #MAX_FAILURES} wrong passwords in a fixed
- * {@code WINDOW} that starts at the first one. If Redis is down the limiter lets the request through and logs a
- * warning, so a Redis outage never locks valid users out of changing their password.
+ * Redis-backed {@link PasswordConfirmationLimiter}: at most {@value #MAX_ATTEMPTS} attempts without a right password
+ * in a fixed {@code WINDOW} that starts at the first one. The attempt is counted with an atomic {@code INCR} before
+ * the password is compared, so concurrent requests are counted one by one. If Redis is down the limiter lets the
+ * request through and logs a warning, so a Redis outage never locks valid users out of changing their password.
  */
 @Service
 public class RedisPasswordConfirmationLimiter implements PasswordConfirmationLimiter {
@@ -23,7 +24,7 @@ public class RedisPasswordConfirmationLimiter implements PasswordConfirmationLim
 	private static final Logger log = LoggerFactory.getLogger(RedisPasswordConfirmationLimiter.class);
 
 	static final String KEY_PREFIX = "mediq:rate:password-confirm:";
-	static final int MAX_FAILURES = 5;
+	static final int MAX_ATTEMPTS = 5;
 	static final Duration WINDOW = Duration.ofMinutes(15);
 
 	private final StringRedisTemplate redisTemplate;
@@ -33,34 +34,24 @@ public class RedisPasswordConfirmationLimiter implements PasswordConfirmationLim
 	}
 
 	@Override
-	public OptionalLong retryAfterSeconds(UUID accountId) {
+	public OptionalLong registerAttempt(UUID accountId) {
 		try {
 			String key = KEY_PREFIX + accountId;
-			String count = redisTemplate.opsForValue().get(key);
-			if (count == null || Long.parseLong(count) < MAX_FAILURES) {
+			Long attempts = redisTemplate.opsForValue().increment(key);
+			if (attempts == null) {
 				return OptionalLong.empty();
 			}
 			Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
-			return OptionalLong.of(ttl == null || ttl < 1 ? 1L : ttl);
+			// A key without a TTL (first attempt, or a crash between INCR and EXPIRE) would block forever.
+			if (attempts == 1L || ttl == null || ttl < 0) {
+				redisTemplate.expire(key, WINDOW);
+				ttl = WINDOW.toSeconds();
+			}
+			return attempts > MAX_ATTEMPTS ? OptionalLong.of(Math.max(1L, ttl)) : OptionalLong.empty();
 		}
 		catch (DataAccessException ex) {
 			log.warn("Password confirmation limiter unavailable; allowing the attempt", ex);
 			return OptionalLong.empty();
-		}
-	}
-
-	@Override
-	public void recordFailure(UUID accountId) {
-		try {
-			String key = KEY_PREFIX + accountId;
-			Long failures = redisTemplate.opsForValue().increment(key);
-			// A key without a TTL (first failure, or a crash between INCR and EXPIRE) would block forever.
-			if (failures != null && (failures == 1L || redisTemplate.getExpire(key) < 0)) {
-				redisTemplate.expire(key, WINDOW);
-			}
-		}
-		catch (DataAccessException ex) {
-			log.warn("Password confirmation limiter unavailable; failure not counted", ex);
 		}
 	}
 

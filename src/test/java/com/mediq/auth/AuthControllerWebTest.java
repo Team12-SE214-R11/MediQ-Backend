@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -309,6 +310,26 @@ class AuthControllerWebTest {
 			.andExpect(status().isOk())
 			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
 		verify(authService).resetPassword(new ResetPasswordRequest("reset-token", "MediQ2026!New"));
+	}
+
+	@Test
+	void changePasswordTooManyWrongPasswordsIs429WithRetryAfter() throws Exception {
+		UUID userId = UUID.randomUUID();
+		doThrow(AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS, Map.of("retryAfterSeconds", 540L)))
+			.when(authService)
+			.changePassword(eq(userId), eq("current-rt"), any());
+
+		mvc.perform(put("/api/v1/auth/password").header(HttpHeaders.ORIGIN, "http://localhost:5173")
+			.cookie(new Cookie("refreshToken", "current-rt"))
+			.with(accessJwt(userId, "NORMAL_USER"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{ "currentPassword": "MediQ2026!", "newPassword": "MediQ2026!New" }
+					"""))
+			.andExpect(status().isTooManyRequests())
+			.andExpect(header().string(HttpHeaders.RETRY_AFTER, "540"))
+			.andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
+			.andExpect(jsonPath("$.details.retryAfterSeconds").value(540));
 	}
 
 	@Test

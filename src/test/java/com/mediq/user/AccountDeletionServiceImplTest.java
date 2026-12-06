@@ -156,7 +156,8 @@ class AccountDeletionServiceImplTest {
 					ex -> assertThat(ex.getErrorCode()).isEqualTo(UserErrorCode.INVALID_PASSWORD));
 
 		assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
-		verify(passwordConfirmationLimiter).recordFailure(account.getId());
+		verify(passwordConfirmationLimiter).registerAttempt(account.getId());
+		verify(passwordConfirmationLimiter, never()).reset(any());
 		verify(accountRepository, never()).saveAndFlush(any());
 		verifyNoInteractions(participant, tokenRevocationStore, mailAdapter, storage);
 	}
@@ -165,7 +166,7 @@ class AccountDeletionServiceImplTest {
 	void aBlockedAccountGets429WithoutAnyPasswordCheckOrChange() {
 		Account account = member(Role.NORMAL_USER);
 		found(account);
-		when(passwordConfirmationLimiter.retryAfterSeconds(account.getId())).thenReturn(OptionalLong.of(300L));
+		when(passwordConfirmationLimiter.registerAttempt(account.getId())).thenReturn(OptionalLong.of(300L));
 
 		assertThatThrownBy(() -> service.deleteOwnAccount(account.getId(), PASSWORD))
 			.isInstanceOfSatisfying(AppException.class, ex -> {
@@ -174,7 +175,6 @@ class AccountDeletionServiceImplTest {
 			});
 
 		assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
-		verify(passwordConfirmationLimiter, never()).recordFailure(any());
 		verify(passwordConfirmationLimiter, never()).reset(any());
 		verify(accountRepository, never()).saveAndFlush(any());
 		verifyNoInteractions(participant, tokenRevocationStore, mailAdapter, storage);

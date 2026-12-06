@@ -40,59 +40,63 @@ class RedisPasswordConfirmationLimiterTest {
 	}
 
 	@Test
-	void allowsAttemptsBelowTheLimit() {
-		when(redis.opsForValue()).thenReturn(values);
-		when(values.get(key)).thenReturn("4");
-
-		assertThat(limiter.retryAfterSeconds(accountId)).isEmpty();
-	}
-
-	@Test
-	void blocksAtTheLimitAndReportsTheRemainingSeconds() {
-		when(redis.opsForValue()).thenReturn(values);
-		when(values.get(key)).thenReturn("5");
-		when(redis.getExpire(key, TimeUnit.SECONDS)).thenReturn(600L);
-
-		assertThat(limiter.retryAfterSeconds(accountId)).isEqualTo(OptionalLong.of(600L));
-	}
-
-	@Test
-	void neverReportsLessThanOneSecond() {
-		when(redis.opsForValue()).thenReturn(values);
-		when(values.get(key)).thenReturn("5");
-		when(redis.getExpire(key, TimeUnit.SECONDS)).thenReturn(0L);
-
-		assertThat(limiter.retryAfterSeconds(accountId)).isEqualTo(OptionalLong.of(1L));
-	}
-
-	@Test
-	void firstFailureStartsTheFifteenMinuteWindow() {
+	void firstAttemptStartsTheFifteenMinuteWindowAndIsAllowed() {
 		when(redis.opsForValue()).thenReturn(values);
 		when(values.increment(key)).thenReturn(1L);
+		when(redis.getExpire(key, TimeUnit.SECONDS)).thenReturn(-1L);
 
-		limiter.recordFailure(accountId);
+		assertThat(limiter.registerAttempt(accountId)).isEmpty();
 
 		verify(redis).expire(key, Duration.ofMinutes(15));
 	}
 
 	@Test
-	void laterFailuresKeepTheOriginalWindow() {
+	void theFifthAttemptIsStillAllowedAndKeepsTheOriginalWindow() {
 		when(redis.opsForValue()).thenReturn(values);
-		when(values.increment(key)).thenReturn(3L);
-		when(redis.getExpire(key)).thenReturn(500L);
+		when(values.increment(key)).thenReturn(5L);
+		when(redis.getExpire(key, TimeUnit.SECONDS)).thenReturn(300L);
 
-		limiter.recordFailure(accountId);
+		assertThat(limiter.registerAttempt(accountId)).isEmpty();
 
 		verify(redis, never()).expire(any(), any(Duration.class));
 	}
 
 	@Test
+	void theSixthAttemptIsBlockedForTheRemainingSeconds() {
+		when(redis.opsForValue()).thenReturn(values);
+		when(values.increment(key)).thenReturn(6L);
+		when(redis.getExpire(key, TimeUnit.SECONDS)).thenReturn(600L);
+
+		assertThat(limiter.registerAttempt(accountId)).isEqualTo(OptionalLong.of(600L));
+	}
+
+	@Test
+	void neverReportsLessThanOneSecond() {
+		when(redis.opsForValue()).thenReturn(values);
+		when(values.increment(key)).thenReturn(9L);
+		when(redis.getExpire(key, TimeUnit.SECONDS)).thenReturn(0L);
+
+		assertThat(limiter.registerAttempt(accountId)).isEqualTo(OptionalLong.of(1L));
+	}
+
+	@Test
 	void aCounterWithoutTtlGetsOneSoItCannotBlockForever() {
 		when(redis.opsForValue()).thenReturn(values);
-		when(values.increment(key)).thenReturn(4L);
-		when(redis.getExpire(key)).thenReturn(-1L);
+		when(values.increment(key)).thenReturn(7L);
+		when(redis.getExpire(key, TimeUnit.SECONDS)).thenReturn(-1L);
 
-		limiter.recordFailure(accountId);
+		assertThat(limiter.registerAttempt(accountId)).isEqualTo(OptionalLong.of(900L));
+
+		verify(redis).expire(key, Duration.ofMinutes(15));
+	}
+
+	@Test
+	void aMissingTtlAnswerIsTreatedLikeNoTtl() {
+		when(redis.opsForValue()).thenReturn(values);
+		when(values.increment(key)).thenReturn(2L);
+		when(redis.getExpire(key, TimeUnit.SECONDS)).thenReturn(null);
+
+		assertThat(limiter.registerAttempt(accountId)).isEmpty();
 
 		verify(redis).expire(key, Duration.ofMinutes(15));
 	}
@@ -109,8 +113,7 @@ class RedisPasswordConfirmationLimiterTest {
 		when(redis.opsForValue()).thenThrow(new QueryTimeoutException("redis down"));
 		when(redis.delete(key)).thenThrow(new QueryTimeoutException("redis down"));
 
-		assertThat(limiter.retryAfterSeconds(accountId)).isEmpty();
-		limiter.recordFailure(accountId);
+		assertThat(limiter.registerAttempt(accountId)).isEmpty();
 		limiter.reset(accountId);
 	}
 

@@ -68,13 +68,12 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 	@Override
 	public void deleteOwnAccount(UUID accountId, String password) {
 		Account account = requireDeletable(accountId);
-		OptionalLong blockedFor = passwordConfirmationLimiter.retryAfterSeconds(accountId);
+		OptionalLong blockedFor = passwordConfirmationLimiter.registerAttempt(accountId);
 		if (blockedFor.isPresent()) {
 			throw AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS,
 					Map.of("retryAfterSeconds", blockedFor.getAsLong()));
 		}
 		if (!passwordEncoder.matches(password, account.getPasswordHash())) {
-			passwordConfirmationLimiter.recordFailure(accountId);
 			throw new AppException(UserErrorCode.INVALID_PASSWORD, "Mật khẩu xác nhận không đúng. Vui lòng nhập lại.");
 		}
 		passwordConfirmationLimiter.reset(accountId);

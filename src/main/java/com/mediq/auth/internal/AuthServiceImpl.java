@@ -316,13 +316,12 @@ public class AuthServiceImpl implements AuthService {
 		}
 
 		UUID currentFamilyId = refreshSessionService.requireActiveSessionFamily(accountId, currentRefreshToken);
-		OptionalLong blockedFor = passwordConfirmationLimiter.retryAfterSeconds(accountId);
+		OptionalLong blockedFor = passwordConfirmationLimiter.registerAttempt(accountId);
 		if (blockedFor.isPresent()) {
 			throw AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS,
 					Map.of("retryAfterSeconds", blockedFor.getAsLong()));
 		}
 		if (!passwordEncoder.matches(request.currentPassword(), account.passwordHash())) {
-			passwordConfirmationLimiter.recordFailure(accountId);
 			throw new AppException(UserErrorCode.INVALID_PASSWORD);
 		}
 		passwordConfirmationLimiter.reset(accountId);

@@ -464,7 +464,8 @@ class AuthServiceTest {
 			.isInstanceOf(AppException.class)
 			.extracting("errorCode")
 			.isEqualTo(UserErrorCode.INVALID_PASSWORD);
-		verify(passwordConfirmationLimiter).recordFailure(accountId);
+		verify(passwordConfirmationLimiter).registerAttempt(accountId);
+		verify(passwordConfirmationLimiter, never()).reset(any());
 		verify(userAccountService, never()).updatePasswordHash(any(), any(), eq(false), eq(false));
 		verify(refreshSessionService, never()).revokeOtherFamilies(any(), any(), any());
 
@@ -484,7 +485,7 @@ class AuthServiceTest {
 				null, null, null);
 		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(user));
 		when(refreshSessionService.requireActiveSessionFamily(accountId, "rt")).thenReturn(UUID.randomUUID());
-		when(passwordConfirmationLimiter.retryAfterSeconds(accountId)).thenReturn(OptionalLong.of(120L));
+		when(passwordConfirmationLimiter.registerAttempt(accountId)).thenReturn(OptionalLong.of(120L));
 
 		assertThatThrownBy(() -> authService.changePassword(accountId, "rt",
 				new ChangePasswordRequest("MediQ2026!", "MediQ2026!New")))
@@ -494,7 +495,7 @@ class AuthServiceTest {
 			});
 
 		verifyNoInteractions(passwordEncoder);
-		verify(passwordConfirmationLimiter, never()).recordFailure(any());
+		verify(passwordConfirmationLimiter, never()).reset(any());
 		verify(userAccountService, never()).updatePasswordHash(any(), any(), eq(false), eq(false));
 	}
 
