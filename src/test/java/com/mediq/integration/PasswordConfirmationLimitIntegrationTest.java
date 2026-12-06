@@ -21,7 +21,7 @@ import java.util.concurrent.Future;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
-import com.mediq.user.Account;
+import com.mediq.user.entity.Account;
 import com.mediq.user.AccountDeletionService;
 import com.mediq.user.AccountRepository;
 import jakarta.servlet.http.Cookie;
