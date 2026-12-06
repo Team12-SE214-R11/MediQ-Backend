@@ -140,6 +140,20 @@ class UserProfileServiceImplTest {
 	}
 
 	@Test
+	void adminProfileIsOnlyForAnAdminAndCarriesNoEmail() {
+		Account admin = member(Role.ADMIN);
+		Account user = member(Role.NORMAL_USER);
+		found(admin);
+		found(user);
+
+		var profile = service.getAdminProfile(admin.getId());
+		assertThat(profile.id()).isEqualTo(admin.getId());
+		assertThat(profile.displayName()).isEqualTo("Nguyễn Duy");
+		assertThatThrownBy(() -> service.getAdminProfile(user.getId())).isInstanceOfSatisfying(AppException.class,
+				ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
+	}
+
+	@Test
 	void updateChangesDisplayNameAndKeepsBioWhenBioIsNull() {
 		Account account = member(Role.NORMAL_USER);
 		account.changeBio("Giữ nguyên");

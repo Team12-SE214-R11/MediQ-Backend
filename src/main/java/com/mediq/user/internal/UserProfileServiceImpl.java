@@ -12,6 +12,7 @@ import com.mediq.user.AccountRepository;
 import com.mediq.user.DoctorBadgeLookup.DoctorBadge;
 import com.mediq.user.DoctorBadgeLookup;
 import com.mediq.user.UserProfileService;
+import com.mediq.user.dto.AdminProfile;
 import com.mediq.user.dto.PublicProfile;
 import com.mediq.user.entity.Account;
 import org.slf4j.Logger;
@@ -43,6 +44,15 @@ public class UserProfileServiceImpl implements UserProfileService {
 		this.storage = storage;
 		this.doctorBadgeLookup = doctorBadgeLookup;
 		this.transactions = transactions;
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public AdminProfile getAdminProfile(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.filter(found -> found.getRole() == Role.ADMIN)
+			.orElseThrow(AppException::notFound);
+		return new AdminProfile(account.getId(), account.getUsername(), account.getDisplayName());
 	}
 
 	@Override

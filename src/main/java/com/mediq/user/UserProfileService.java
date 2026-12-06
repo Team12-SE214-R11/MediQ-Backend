@@ -3,10 +3,14 @@ package com.mediq.user;
 import java.util.UUID;
 
 import com.mediq.common.api.ImageInfo;
+import com.mediq.user.dto.AdminProfile;
 import com.mediq.user.dto.PublicProfile;
 
 /** Profile reads and edits of members (REQ-USR-001..003). */
 public interface UserProfileService {
+
+	/** API-ADM-18: the signed-in ADMIN's own profile; 404 when the account is missing, deleted or not an ADMIN. */
+	AdminProfile getAdminProfile(UUID accountId);
 
 	/** API-USR-01: the caller's own profile. */
 	PublicProfile getOwnProfile(UUID accountId);
