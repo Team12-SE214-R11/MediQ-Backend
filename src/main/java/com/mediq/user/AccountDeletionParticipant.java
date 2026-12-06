@@ -9,10 +9,11 @@ import java.util.UUID;
  * account-deletion service calls every implementation <b>inside the same transaction</b>: an exception from any
  * participant rolls the whole deletion back (NFR-06).
  *
- * <p>Implementations still to be written by their modules: {@code auth} (done), {@code verification} (cancel PENDING
- * verification, erase licence data and Doctor Profile, BR-28), {@code social} (delete Bookmarks and Notifications,
- * detach Votes from the account, BR-27), {@code content} (purge PENDING images), {@code moderation} (resolve open
- * Reports against the account) and {@code audit} (write the audit record with internal ids only, BR-29).
+ * <p>Implementations: {@code auth} (revoke sign-in data), {@code moderation} (resolve open Reports against the
+ * account) and {@code audit} (write the audit record with internal ids only, BR-29). The database trigger
+ * {@code fn_accounts_cleanup_doctor_data} covers {@code verification} (cancel PENDING verification, erase licence data
+ * and Doctor Profile, BR-28) and {@code fn_accounts_cleanup_content_social} covers {@code social} and {@code content}
+ * (delete Bookmarks and Notifications, detach Votes, orphan PENDING images, BR-27).
  */
 public interface AccountDeletionParticipant {
 

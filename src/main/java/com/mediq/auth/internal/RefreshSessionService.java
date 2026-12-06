@@ -6,18 +6,18 @@ import java.util.UUID;
 
 import com.mediq.auth.AuthService.ClientMetadata;
 import com.mediq.auth.AuthService.SessionTokenPair;
-import com.mediq.auth.RefreshToken;
 import com.mediq.auth.RefreshTokenRepository;
+import com.mediq.auth.entity.RefreshToken;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
-import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.JwtTokenProvider.IssuedAccessToken;
 import com.mediq.security.JwtTokenProvider.IssuedRefreshToken;
 import com.mediq.security.JwtTokenProvider.RefreshTokenClaims;
+import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
 import com.mediq.user.AccountStatus;
-import com.mediq.user.UserAccountService;
 import com.mediq.user.UserAccountService.AccountCredentialView;
+import com.mediq.user.UserAccountService;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

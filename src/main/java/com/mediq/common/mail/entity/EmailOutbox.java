@@ -1,10 +1,12 @@
-package com.mediq.common.mail;
+package com.mediq.common.mail.entity;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import com.mediq.common.mail.EmailOutboxStatus;
+import com.mediq.common.mail.MailTemplate;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

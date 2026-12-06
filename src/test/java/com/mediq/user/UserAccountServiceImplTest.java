@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import com.mediq.security.AccountRevocationLookup;
 import com.mediq.security.TokenRevocationStore;
+import com.mediq.user.entity.Account;
 import com.mediq.user.internal.AccountRevocationLookupImpl;
 import com.mediq.user.internal.UserAccountServiceImpl;
 import org.hibernate.exception.ConstraintViolationException;
