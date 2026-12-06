@@ -4,16 +4,16 @@ import java.util.UUID;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.ImageInfo;
-import com.mediq.common.storage.ImageVariantProcessor;
 import com.mediq.common.storage.ImageVariantProcessor.ProcessedImage;
+import com.mediq.common.storage.ImageVariantProcessor;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.security.Role;
-import com.mediq.user.Account;
 import com.mediq.user.AccountRepository;
-import com.mediq.user.DoctorBadgeLookup;
 import com.mediq.user.DoctorBadgeLookup.DoctorBadge;
+import com.mediq.user.DoctorBadgeLookup;
 import com.mediq.user.UserProfileService;
 import com.mediq.user.dto.PublicProfile;
+import com.mediq.user.entity.Account;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

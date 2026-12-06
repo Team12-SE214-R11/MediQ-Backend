@@ -28,6 +28,7 @@ import com.mediq.common.storage.StorageException;
 import com.mediq.security.PasswordConfirmationLimiter;
 import com.mediq.security.Role;
 import com.mediq.security.TokenRevocationStore;
+import com.mediq.user.entity.Account;
 import com.mediq.user.internal.AccountDeletionServiceImpl;
 import com.mediq.user.internal.AccountRevocationLookupImpl;
 import org.junit.jupiter.api.BeforeEach;

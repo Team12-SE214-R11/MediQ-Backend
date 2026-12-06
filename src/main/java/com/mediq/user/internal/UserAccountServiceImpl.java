@@ -8,10 +8,10 @@ import java.util.UUID;
 
 import com.mediq.security.Role;
 import com.mediq.security.TokenRevocationStore;
-import com.mediq.user.Account;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.UserAccountService;
+import com.mediq.user.entity.Account;
 import org.hibernate.exception.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Autowired;

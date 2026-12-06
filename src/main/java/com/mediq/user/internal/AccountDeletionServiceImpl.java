@@ -9,19 +9,19 @@ import java.util.UUID;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
-import com.mediq.common.mail.EmailTemplateRenderer;
 import com.mediq.common.mail.EmailTemplateRenderer.RenderedEmail;
+import com.mediq.common.mail.EmailTemplateRenderer;
 import com.mediq.common.mail.MailAdapter;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.security.PasswordConfirmationLimiter;
 import com.mediq.security.Role;
 import com.mediq.security.TokenRevocationStore;
-import com.mediq.user.Account;
 import com.mediq.user.AccountDeletionParticipant;
 import com.mediq.user.AccountDeletionService;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.UserErrorCode;
+import com.mediq.user.entity.Account;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
