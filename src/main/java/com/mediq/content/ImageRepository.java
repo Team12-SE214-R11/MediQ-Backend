@@ -20,6 +20,10 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 			""")
 	List<Image> findByOwnerTypeAndOwnerId(@Param("ownerType") Image.OwnerType ownerType, @Param("ownerId") UUID ownerId);
 
+	/** Lists images in a given lifecycle status attached to a specific content owner, oldest-first. */
+	List<Image> findByOwnerTypeAndOwnerIdAndStatusOrderByUploadedAtAscIdAsc(Image.OwnerType ownerType, UUID ownerId,
+			Image.Status status);
+
 	/** Marks expired {@code PENDING} images as {@code ORPHANED} using {@code FOR UPDATE SKIP LOCKED}. */
 	@Modifying(clearAutomatically = true, flushAutomatically = true)
 	@Query(value = """

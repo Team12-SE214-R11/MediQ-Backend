@@ -1,6 +1,8 @@
 package com.mediq.user;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -92,6 +94,12 @@ public interface UserAccountService {
 	/** Reactivates up to {@code batchSize} expired suspended accounts without clearing {@code tokenValidAfter}. */
 	int autoUnsuspendExpiredAccounts(int batchSize);
 
+	/** Loads anonymized-safe author summaries keyed by account UUID (including {@code DELETED} accounts, BR-29). */
+	Map<UUID, AuthorSummaryView> findAuthorSummariesByIds(Collection<UUID> ids);
+
+	/** Counts non-deleted {@code NORMAL_USER} and {@code VERIFIED_DOCTOR} accounts by {@code ACTIVE}/{@code SUSPENDED}. */
+	AccountDashboardCounts countAccountsForDashboard();
+
 	/** Persists the encrypted TOTP secret and activates 2FA on the account (UC-AUTH-007.1). */
 	void enableTwoFactor(UUID accountId, String encryptedTotpSecret);
 
@@ -116,6 +124,15 @@ public interface UserAccountService {
 	/** Detailed projection of a non-deleted account for admin inspection (API-ADM-11). */
 	record AdminAccountDetailView(UUID id, String displayName, String username, Role role, AccountStatus status,
 			String email, Instant createdAt, Instant suspendedUntil, String suspensionReason) {
+	}
+
+	/** Author summary projection for moderation/report rendering (OpenAPI {@code AuthorSummary}). */
+	record AuthorSummaryView(UUID id, String username, String displayName, String avatarUrl, boolean verifiedDoctor) {
+	}
+
+	/** Account counts grouped by status and role for the admin dashboard (API-ADM-16). */
+	record AccountDashboardCounts(long activeNormalUsers, long activeVerifiedDoctors, long suspendedNormalUsers,
+			long suspendedVerifiedDoctors) {
 	}
 
 }

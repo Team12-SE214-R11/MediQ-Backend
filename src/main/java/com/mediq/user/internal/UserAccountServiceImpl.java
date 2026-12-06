@@ -3,13 +3,17 @@ package com.mediq.user.internal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.PageQuery;
 import com.mediq.common.api.PaginationResponse;
+import com.mediq.common.storage.StorageAdapter;
 import com.mediq.security.Role;
 import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import com.mediq.security.TokenRevocationStore;
@@ -42,20 +46,30 @@ public class UserAccountServiceImpl implements UserAccountService {
 	private static final String EMAIL_UNIQUE_INDEX = "uq_accounts_email_active";
 	private static final String USERNAME_UNIQUE_INDEX = "uq_accounts_username_active";
 
+	private static final String THUMBNAIL_FILE = "thumbnail.jpg";
+
 	private final AccountRepository accountRepository;
 	private final Clock clock;
 	private final TokenRevocationStore tokenRevocationStore;
+	private final StorageAdapter storage;
 
 	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock) {
-		this(accountRepository, clock, null);
+		this(accountRepository, clock, null, null);
+	}
+
+	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock,
+			TokenRevocationStore tokenRevocationStore) {
+		this(accountRepository, clock, tokenRevocationStore, null);
 	}
 
 	@Autowired
 	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock,
-			TokenRevocationStore tokenRevocationStore) {
+			@Autowired(required = false) TokenRevocationStore tokenRevocationStore,
+			@Autowired(required = false) StorageAdapter storage) {
 		this.accountRepository = accountRepository;
 		this.clock = clock;
 		this.tokenRevocationStore = tokenRevocationStore;
+		this.storage = storage;
 	}
 
 	/** Checks active email uniqueness while ignoring soft-deleted accounts. */
@@ -267,6 +281,37 @@ public class UserAccountServiceImpl implements UserAccountService {
 		account.unsuspend(clock.instant());
 		accountRepository.saveAndFlush(account);
 		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(true, account.getTokenValidAfter()));
+	}
+
+	/** Loads anonymized-safe author summaries keyed by account UUID (BR-29). */
+	@Override
+	@Transactional(readOnly = true)
+	public Map<UUID, AuthorSummaryView> findAuthorSummariesByIds(Collection<UUID> ids) {
+		if (ids == null || ids.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, AuthorSummaryView> result = new LinkedHashMap<>();
+		for (Account account : accountRepository.findAllById(ids)) {
+			boolean deleted = account.getStatus() == AccountStatus.DELETED || account.getDeletedAt() != null;
+			String avatarUrl = (!deleted && account.getAvatarKey() != null && storage != null)
+					? storage.publicUrl(account.getAvatarKey() + THUMBNAIL_FILE) : null;
+			boolean verifiedDoctor = !deleted && account.getRole() == Role.VERIFIED_DOCTOR;
+			result.put(account.getId(), new AuthorSummaryView(account.getId(), account.getUsername(),
+					account.getDisplayName(), avatarUrl, verifiedDoctor));
+		}
+		return result;
+	}
+
+	/** Counts non-deleted {@code NORMAL_USER} and {@code VERIFIED_DOCTOR} accounts by status (API-ADM-16). */
+	@Override
+	@Transactional(readOnly = true)
+	public AccountDashboardCounts countAccountsForDashboard() {
+		return new AccountDashboardCounts(
+				accountRepository.countByRoleAndStatusAndDeletedAtIsNull(Role.NORMAL_USER, AccountStatus.ACTIVE),
+				accountRepository.countByRoleAndStatusAndDeletedAtIsNull(Role.VERIFIED_DOCTOR, AccountStatus.ACTIVE),
+				accountRepository.countByRoleAndStatusAndDeletedAtIsNull(Role.NORMAL_USER, AccountStatus.SUSPENDED),
+				accountRepository.countByRoleAndStatusAndDeletedAtIsNull(Role.VERIFIED_DOCTOR,
+						AccountStatus.SUSPENDED));
 	}
 
 	/**

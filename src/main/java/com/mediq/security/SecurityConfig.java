@@ -152,6 +152,8 @@ public class SecurityConfig {
 				.permitAll()
 				.requestMatchers(ApiWebConfig.API_PREFIX + "/admin/**")
 				.hasRole(Role.ADMIN.name())
+				.requestMatchers(HttpMethod.POST, ApiWebConfig.API_PREFIX + "/reports")
+				.hasAnyRole(Role.NORMAL_USER.name(), Role.VERIFIED_DOCTOR.name())
 				.anyRequest()
 				.authenticated())
 			.addFilterBefore(originCheckFilter, BearerTokenAuthenticationFilter.class)

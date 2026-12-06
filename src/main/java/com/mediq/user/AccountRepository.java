@@ -36,6 +36,9 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 	/** Loads a non-deleted account matching {@code role} (used for the singleton {@code ADMIN}). */
 	Optional<Account> findFirstByRoleAndDeletedAtIsNull(Role role);
 
+	/** Counts non-deleted accounts matching both {@code role} and {@code status} (API-ADM-16). */
+	long countByRoleAndStatusAndDeletedAtIsNull(Role role, AccountStatus status);
+
 	/** Projects {@code id} and {@code username} for non-deleted accounts matching {@code ids}. */
 	@Query("select a.id as id, a.username as username from Account a where a.id in :ids and a.deletedAt is null")
 	List<ActorUsernameProjection> findActiveUsernamesByIds(Collection<UUID> ids);
