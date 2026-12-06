@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import com.mediq.user.Account;
+import com.mediq.user.entity.Account;
 import com.mediq.user.AccountDeletionParticipant;
 import com.mediq.user.AccountDeletionService;
 import com.mediq.user.AccountRepository;
