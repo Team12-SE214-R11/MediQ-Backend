@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.common.api.AppException;
+import com.mediq.common.api.PageQuery;
+import com.mediq.common.api.PaginationResponse;
 import com.mediq.security.Role;
 import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import com.mediq.security.TokenRevocationStore;
@@ -14,15 +17,21 @@ import com.mediq.user.Account;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.AccountRepository.ExpiredSuspensionProjection;
+import com.mediq.user.AccountStateConflictException;
+import com.mediq.user.AccountStateConflictException.ConflictKind;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.UserAccountService;
 import org.hibernate.exception.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class UserAccountServiceImpl implements UserAccountService {
@@ -181,6 +190,83 @@ public class UserAccountServiceImpl implements UserAccountService {
 		if (tokenRevocationStore != null) {
 			tokenRevocationStore.cacheAuthState(accountId, authState);
 		}
+	}
+
+	private void overwriteAuthStateCacheAfterCommit(UUID accountId, AccountAuthState authState) {
+		if (tokenRevocationStore == null) {
+			return;
+		}
+		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCommit() {
+					tokenRevocationStore.cacheAuthState(accountId, authState);
+				}
+			});
+		}
+		else {
+			tokenRevocationStore.cacheAuthState(accountId, authState);
+		}
+	}
+
+	/** Lists all non-deleted accounts (including {@code ADMIN}) using 1-based offset pagination (API-ADM-10). */
+	@Override
+	@Transactional(readOnly = true)
+	public PaginationResponse<AdminAccountView> listAdminAccounts(PageQuery query) {
+		Sort sort = Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.ASC, "id"));
+		Page<Account> page = accountRepository.findByDeletedAtIsNull(query.toPageable(sort));
+		return PaginationResponse.from(page, account -> new AdminAccountView(account.getId(), account.getDisplayName(),
+				account.getUsername(), account.getRole(), account.getStatus()));
+	}
+
+	/** Loads administrative details for a non-deleted account (API-ADM-11). */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AdminAccountDetailView> findAdminAccountDetail(UUID accountId) {
+		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(account -> {
+			boolean suspended = account.getStatus() == AccountStatus.SUSPENDED;
+			return new AdminAccountDetailView(account.getId(), account.getDisplayName(), account.getUsername(),
+					account.getRole(), account.getStatus(), account.getEmail(), account.getCreatedAt(),
+					suspended ? account.getSuspendedUntil() : null,
+					suspended ? account.getSuspensionReason() : null);
+		});
+	}
+
+	/**
+	 * Transitions an {@code ACTIVE} account to {@code SUSPENDED} for {@code days} (or indefinitely when {@code null}),
+	 * flushing DB triggers and updating Redis after commit (API-ADM-12, BR-22, NFR-04.6).
+	 */
+	@Override
+	@Transactional
+	public Instant suspendActiveAccount(UUID accountId, Integer days, String reason) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(AppException::notFound);
+		if (account.getStatus() == AccountStatus.SUSPENDED) {
+			throw new AccountStateConflictException(ConflictKind.ALREADY_SUSPENDED);
+		}
+		Instant now = clock.instant();
+		Instant suspendedUntil = days == null ? null : now.plus(Duration.ofDays(days));
+		account.suspend(suspendedUntil, reason, now);
+		accountRepository.saveAndFlush(account);
+		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(false, now));
+		return suspendedUntil;
+	}
+
+	/**
+	 * Transitions a {@code SUSPENDED} account back to {@code ACTIVE} while preserving {@code token_valid_after} and
+	 * refreshing Redis after commit (API-ADM-13, BR-22).
+	 */
+	@Override
+	@Transactional
+	public void unsuspendAccount(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(AppException::notFound);
+		if (account.getStatus() != AccountStatus.SUSPENDED) {
+			throw new AccountStateConflictException(ConflictKind.NOT_SUSPENDED);
+		}
+		account.unsuspend(clock.instant());
+		accountRepository.saveAndFlush(account);
+		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(true, account.getTokenValidAfter()));
 	}
 
 	/**

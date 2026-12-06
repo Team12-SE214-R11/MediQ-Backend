@@ -8,6 +8,8 @@ import java.util.UUID;
 
 import com.mediq.security.Role;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -26,6 +28,9 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
 	/** Loads a non-deleted account by UUID. */
 	Optional<Account> findByIdAndDeletedAtIsNull(UUID id);
+
+	/** Returns an offset page of all non-deleted accounts (including {@code ADMIN}) for admin management. */
+	Page<Account> findByDeletedAtIsNull(Pageable pageable);
 
 	/** Loads a non-deleted account matching {@code role} (used for the singleton {@code ADMIN}). */
 	Optional<Account> findFirstByRoleAndDeletedAtIsNull(Role role);

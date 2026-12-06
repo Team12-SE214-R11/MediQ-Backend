@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.common.api.PageQuery;
+import com.mediq.common.api.PaginationResponse;
 import com.mediq.security.Role;
 
 /**
@@ -67,6 +69,26 @@ public interface UserAccountService {
 	/** Suspends an account and immediately invalidates its active Access Tokens in DB and Redis (BR-22, NFR-04.6). */
 	void suspendAccount(UUID accountId, Instant suspendedUntil, String reason);
 
+	/** Lists all non-deleted accounts (including {@code ADMIN}) using 1-based offset pagination (API-ADM-10). */
+	PaginationResponse<AdminAccountView> listAdminAccounts(PageQuery query);
+
+	/** Loads administrative details for a non-deleted account (API-ADM-11). */
+	Optional<AdminAccountDetailView> findAdminAccountDetail(UUID accountId);
+
+	/**
+	 * Transitions an {@code ACTIVE} account to {@code SUSPENDED} for {@code days} (or indefinitely when {@code null}),
+	 * revoking active tokens in DB and refreshing Redis after commit (API-ADM-12, BR-22, NFR-04.6).
+	 *
+	 * @return computed {@code suspendedUntil} timestamp, or {@code null} for indefinite suspension
+	 */
+	Instant suspendActiveAccount(UUID accountId, Integer days, String reason);
+
+	/**
+	 * Transitions a {@code SUSPENDED} account back to {@code ACTIVE} while preserving {@code token_valid_after} and
+	 * refreshing Redis after commit (API-ADM-13, BR-22).
+	 */
+	void unsuspendAccount(UUID accountId);
+
 	/** Reactivates up to {@code batchSize} expired suspended accounts without clearing {@code tokenValidAfter}. */
 	int autoUnsuspendExpiredAccounts(int batchSize);
 
@@ -85,6 +107,15 @@ public interface UserAccountService {
 			AccountStatus status, boolean emailVerified, boolean twoFactorEnabled, String totpSecret,
 			String passwordHash, short failedLoginCount, Instant lockedUntil, Instant suspendedUntil,
 			Instant tokenValidAfter) {
+	}
+
+	/** Summary projection of a non-deleted account for admin listing (API-ADM-10). */
+	record AdminAccountView(UUID id, String displayName, String username, Role role, AccountStatus status) {
+	}
+
+	/** Detailed projection of a non-deleted account for admin inspection (API-ADM-11). */
+	record AdminAccountDetailView(UUID id, String displayName, String username, Role role, AccountStatus status,
+			String email, Instant createdAt, Instant suspendedUntil, String suspensionReason) {
 	}
 
 }

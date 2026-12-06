@@ -150,6 +150,8 @@ public class SecurityConfig {
 				.permitAll()
 				.requestMatchers(PUBLIC_DOCS_AND_HEALTH_ROUTES)
 				.permitAll()
+				.requestMatchers(ApiWebConfig.API_PREFIX + "/admin/**")
+				.hasRole(Role.ADMIN.name())
 				.anyRequest()
 				.authenticated())
 			.addFilterBefore(originCheckFilter, BearerTokenAuthenticationFilter.class)

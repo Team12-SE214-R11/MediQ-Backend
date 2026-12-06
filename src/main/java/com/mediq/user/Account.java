@@ -169,6 +169,14 @@ public class Account {
 		this.updatedAt = now;
 	}
 
+	/** Reactivates a {@code SUSPENDED} account while preserving {@code tokenValidAfter} (BR-22, NFR-04.6). */
+	public void unsuspend(Instant now) {
+		this.status = AccountStatus.ACTIVE;
+		this.suspendedUntil = null;
+		this.suspensionReason = null;
+		this.updatedAt = now;
+	}
+
 	/**
 	 * Anonymises and deletes the account in one step (BR-24, BR-25): the row stays so authored content keeps a stable
 	 * author, but every personal field is scrubbed to satisfy {@code chk_accounts_deleted_scrubbed}. Email and username
