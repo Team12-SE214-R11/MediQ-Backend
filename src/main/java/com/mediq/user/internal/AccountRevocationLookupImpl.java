@@ -59,7 +59,7 @@ public class AccountRevocationLookupImpl implements AccountRevocationLookup {
 	}
 
 	/** Removes the cached auth state after an account revocation or suspension update. */
-	void evict(UUID accountId) {
+	public void evict(UUID accountId) {
 		if (redisTemplate != null) {
 			redisTemplate.delete(cacheKey(accountId));
 		}

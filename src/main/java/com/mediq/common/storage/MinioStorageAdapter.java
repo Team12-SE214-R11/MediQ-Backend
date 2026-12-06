@@ -1,0 +1,76 @@
+package com.mediq.common.storage;
+
+import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+import io.minio.ListObjectsArgs;
+import io.minio.MinioClient;
+import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
+import io.minio.Result;
+import io.minio.messages.Item;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+/** {@link StorageAdapter} backed by the {@code mediq-public} MinIO bucket. */
+@Component
+public class MinioStorageAdapter implements StorageAdapter {
+
+	static final String PUBLIC_BUCKET = "mediq-public";
+
+	private final MinioClient minioClient;
+	private final String publicBaseUrl;
+
+	/**
+	 * @param publicBaseUrl address under which the bucket root is reachable by browsers; Nginx maps
+	 *        {@code /media/} to the bucket in production
+	 */
+	public MinioStorageAdapter(MinioClient minioClient,
+			@Value("${mediq.storage.public-base-url}") String publicBaseUrl) {
+		this.minioClient = minioClient;
+		this.publicBaseUrl = publicBaseUrl.endsWith("/") ? publicBaseUrl.substring(0, publicBaseUrl.length() - 1)
+				: publicBaseUrl;
+	}
+
+	@Override
+	public void putPublic(String key, byte[] content, String contentType) {
+		try {
+			minioClient.putObject(PutObjectArgs.builder()
+				.bucket(PUBLIC_BUCKET)
+				.object(key)
+				.stream(new ByteArrayInputStream(content), (long) content.length, -1L)
+				.contentType(contentType)
+				.build());
+		}
+		catch (Exception ex) {
+			throw new StorageException("Could not store object " + key, ex);
+		}
+	}
+
+	@Override
+	public void deletePublicPrefix(String prefix) {
+		try {
+			// Collect the names first so nothing is deleted while the listing is still being read.
+			List<String> names = new ArrayList<>();
+			for (Result<Item> result : minioClient.listObjects(
+					ListObjectsArgs.builder().bucket(PUBLIC_BUCKET).prefix(prefix).recursive(true).build())) {
+				names.add(result.get().objectName());
+			}
+			// A prefix holds at most a few objects (the variants of one image), so one call per object is enough.
+			for (String name : names) {
+				minioClient.removeObject(RemoveObjectArgs.builder().bucket(PUBLIC_BUCKET).object(name).build());
+			}
+		}
+		catch (Exception ex) {
+			throw new StorageException("Could not delete objects under " + prefix, ex);
+		}
+	}
+
+	@Override
+	public String publicUrl(String key) {
+		return publicBaseUrl + "/" + key;
+	}
+
+}

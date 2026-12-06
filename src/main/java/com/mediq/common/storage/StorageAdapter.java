@@ -1,0 +1,18 @@
+package com.mediq.common.storage;
+
+/**
+ * Object storage used by feature modules (ADR-001, Component Diagram). Only the public bucket is exposed here:
+ * avatars and content images. License images use a separate private-bucket adapter in the verification module.
+ */
+public interface StorageAdapter {
+
+	/** Stores one object in the public bucket, replacing any object with the same key. */
+	void putPublic(String key, byte[] content, String contentType);
+
+	/** Removes every public object whose key starts with {@code prefix}. A prefix without objects is not an error. */
+	void deletePublicPrefix(String prefix);
+
+	/** Absolute URL of a public object, served through the media gateway (never the MinIO address, NFR-04.12). */
+	String publicUrl(String key);
+
+}

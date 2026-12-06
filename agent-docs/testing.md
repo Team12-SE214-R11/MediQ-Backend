@@ -16,11 +16,10 @@ Testing strategy, tools and practices for the **MediQ** backend. Requirements: N
 | :--- | :--- | :--- | :---: | :--- |
 | **Unit** | `src/test/java/com/mediq/<module>/**` | JUnit 5 + Mockito + AssertJ | No | Business rules, state transitions, validation in isolation |
 | **Controller slice** | same package as the controller | `@WebMvcTest` + MockMvc | No | Status codes, JSON shape, `@Valid`, who gets 401 / 403 |
+| **Repository slice** | `src/test/java/com/mediq/integration/**` | `@DataJpaTest` + Testcontainers PostgreSQL 16 | Docker | Flyway migrations, entity mapping and repository queries |
 | **Integration** | `src/test/java/com/mediq/integration/**` | `@SpringBootTest` | **Yes** | Whole flows against the real database and Redis (constraints, triggers, migrations) |
 
 A test that starts the whole application is an integration test and goes under `integration/`, never next to controller slice tests.
-
-**Current state**: only `MediqBackendApplicationTests` exists (starts the app against PostgreSQL). Add tests together with each feature.
 
 ---
 
@@ -28,7 +27,8 @@ A test that starts the whole application is an integration test and goes under `
 
 - JUnit 5 Jupiter, Mockito, AssertJ (`assertThat`), Spring MockMvc: all from the Spring Boot test starters already in `pom.xml` (`*-test` starters).
 - JaCoCo writes the coverage report to `target/site/jacoco` during `verify`. There is no minimum threshold yet; add one in `pom.xml` once real code exists.
-- Integration tests use the **services started by `docker compose up -d --wait`** (the same way CI does). Testcontainers is not a project dependency; if the team adds it later, update this file.
+- Full application integration tests use the services started by `docker compose up -d --wait`, as in CI.
+- `MediaSocialRepositoryTest` starts its own PostgreSQL 16 instance with Testcontainers, applies the real Flyway migrations and rolls back fixtures after each test. A running Docker engine is sufficient for this slice.
 
 ---
 
@@ -82,7 +82,7 @@ Business rules belong in service and integration tests.
 
 ## 5. Integration Tests
 
-Start the services first: `docker compose up -d --wait` (needs `.env`).
+For full application integration tests, start the services with `docker compose up -d --wait` (needs `.env`).
 
 - Run against **real PostgreSQL 16 and Redis 7**, not H2, so partial unique indexes, `CHECK` constraints, triggers (`fn_prevent_mutation`), generated `tsvector` columns and Flyway migrations behave as in production.
 - Each test creates its own data and cleans up after itself (truncate in `@AfterEach`, or a shared cleaner helper). Tests must not depend on order or on rows left by other tests.
@@ -110,7 +110,7 @@ docker compose up -d --wait
 ./mvnw -B -ntp verify
 ```
 
-Fast feedback with no Docker needed (unit and slice tests only; adjust the pattern if you keep integration tests elsewhere):
+Fast feedback for unit and controller slice tests (adjust the pattern if you keep integration tests elsewhere):
 ```bash
 ./mvnw -B -ntp test -Dtest='!com.mediq.integration.**'
 ```
@@ -119,6 +119,12 @@ One class or a pattern:
 ```bash
 ./mvnw test -Dtest=VerificationServiceTest
 ./mvnw test -Dtest='*ServiceTest'
+```
+
+Media/Social repository tests on a fresh PostgreSQL 16 container:
+
+```bash
+./mvnw -B -ntp -Dtest=MediaSocialRepositoryTest test
 ```
 
 Coverage report: open `target/site/jacoco/index.html` after `verify`.
