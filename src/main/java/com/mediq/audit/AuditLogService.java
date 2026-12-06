@@ -28,6 +28,18 @@ public interface AuditLogService {
 			String ipAddress);
 
 	/**
+	 * Appends an audit log entry without extra metadata or IP address.
+	 *
+	 * @param actorId    acting account UUID, or {@code null} for system jobs
+	 * @param action     upper-snake-case action code
+	 * @param targetType upper-snake-case target entity type
+	 * @param targetId   target entity UUID
+	 */
+	default void record(UUID actorId, String action, String targetType, UUID targetId) {
+		record(actorId, action, targetType, targetId, null, null);
+	}
+
+	/**
 	 * Returns an offset-paged list of audit log entries ordered newest-first (API-ADM-17, UC-ADM-015).
 	 *
 	 * @param query validated 1-based pagination parameters ({@code size <= 20})

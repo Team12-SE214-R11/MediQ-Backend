@@ -21,12 +21,12 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.UUID;
 
-import com.mediq.auth.Passkey;
 import com.mediq.auth.PasskeyRepository;
+import com.mediq.auth.entity.Passkey;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
-import com.mediq.user.Account;
 import com.mediq.user.AccountRepository;
+import com.mediq.user.entity.Account;
 import com.webauthn4j.converter.AttestationObjectConverter;
 import com.webauthn4j.converter.AuthenticatorDataConverter;
 import com.webauthn4j.converter.util.ObjectConverter;

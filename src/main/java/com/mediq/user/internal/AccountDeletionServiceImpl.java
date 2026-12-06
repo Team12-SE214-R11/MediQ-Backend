@@ -3,23 +3,26 @@ package com.mediq.user.internal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
-import com.mediq.common.mail.EmailTemplateRenderer;
 import com.mediq.common.mail.EmailTemplateRenderer.RenderedEmail;
+import com.mediq.common.mail.EmailTemplateRenderer;
 import com.mediq.common.mail.MailAdapter;
 import com.mediq.common.storage.StorageAdapter;
+import com.mediq.security.PasswordConfirmationLimiter;
 import com.mediq.security.Role;
 import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import com.mediq.security.TokenRevocationStore;
-import com.mediq.user.Account;
 import com.mediq.user.AccountDeletionParticipant;
 import com.mediq.user.AccountDeletionService;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.UserErrorCode;
+import com.mediq.user.entity.Account;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,12 +43,14 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 	private final StorageAdapter storage;
 	private final MailAdapter mailAdapter;
 	private final EmailTemplateRenderer emailTemplateRenderer;
+	private final PasswordConfirmationLimiter passwordConfirmationLimiter;
 	private final Clock clock;
 
 	public AccountDeletionServiceImpl(AccountRepository accountRepository, PasswordEncoder passwordEncoder,
 			TransactionOperations transactions, List<AccountDeletionParticipant> participants,
 			TokenRevocationStore tokenRevocationStore, StorageAdapter storage, MailAdapter mailAdapter,
-			EmailTemplateRenderer emailTemplateRenderer, Clock clock) {
+			EmailTemplateRenderer emailTemplateRenderer,
+			PasswordConfirmationLimiter passwordConfirmationLimiter, Clock clock) {
 		this.accountRepository = accountRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.transactions = transactions;
@@ -54,6 +59,7 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 		this.storage = storage;
 		this.mailAdapter = mailAdapter;
 		this.emailTemplateRenderer = emailTemplateRenderer;
+		this.passwordConfirmationLimiter = passwordConfirmationLimiter;
 		this.clock = clock;
 	}
 
@@ -61,9 +67,15 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 	@Override
 	public void deleteOwnAccount(UUID accountId, String password) {
 		Account account = requireDeletable(accountId);
+		OptionalLong blockedFor = passwordConfirmationLimiter.registerAttempt(accountId);
+		if (blockedFor.isPresent()) {
+			throw AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS,
+					Map.of("retryAfterSeconds", blockedFor.getAsLong()));
+		}
 		if (!passwordEncoder.matches(password, account.getPasswordHash())) {
 			throw new AppException(UserErrorCode.INVALID_PASSWORD, "Mật khẩu xác nhận không đúng. Vui lòng nhập lại.");
 		}
+		passwordConfirmationLimiter.reset(accountId);
 
 		Instant now = clock.instant();
 		Deleted deleted = transactions.execute(status -> {

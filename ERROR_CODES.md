@@ -64,7 +64,7 @@ See `agent-docs/code_conventions.md` section 3 (REST API Design). This file cove
 | FORBIDDEN | 403 | `Origin` / `Referer` check failed on a cookie endpoint (logout, refresh), or an Admin calls change password (REQ-AUTH-012) |
 | NOT_FOUND | 404 | Resource does not exist or is `DELETED`; a notification that is not the caller's also returns this |
 | VALIDATION_FAILED | 422 | Invalid data; see `errors[]` |
-| TOO_MANY_REQUESTS | 429 | Rate limit exceeded, for example resending the verification email (REQ-AUTH-002); `details.retryAfterSeconds` |
+| TOO_MANY_REQUESTS | 429 | Rate limit exceeded, for example resending the verification email (REQ-AUTH-002) or five wrong current-password confirmations in 15 minutes on `PUT /auth/password` and `DELETE /users/me`; `details.retryAfterSeconds` and the `Retry-After` header |
 | INTERNAL_ERROR | 500 | Unexpected server error; generic message, cause only in the log |
 
 ## 3. Field Error Codes (`errors[].code`)

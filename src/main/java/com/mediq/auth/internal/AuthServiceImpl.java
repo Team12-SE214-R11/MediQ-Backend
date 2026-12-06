@@ -13,9 +13,7 @@ import java.util.UUID;
 
 import com.mediq.auth.AuthErrorCode;
 import com.mediq.auth.AuthService;
-import com.mediq.auth.EmailVerificationToken;
 import com.mediq.auth.EmailVerificationTokenRepository;
-import com.mediq.auth.PasswordResetToken;
 import com.mediq.auth.PasswordResetTokenRepository;
 import com.mediq.auth.ResendVerificationRateLimiter;
 import com.mediq.auth.TwoFactorStateStore;
@@ -37,18 +35,21 @@ import com.mediq.auth.dto.TwoFactorRequest;
 import com.mediq.auth.dto.TwoFactorResponse;
 import com.mediq.auth.dto.VerifyEmailRequest;
 import com.mediq.auth.dto.VerifyTwoFactorRequest;
+import com.mediq.auth.entity.EmailVerificationToken;
+import com.mediq.auth.entity.PasswordResetToken;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.FieldErrorCode;
 import com.mediq.common.api.FieldErrorItem;
 import com.mediq.common.api.MessageResponse;
 import com.mediq.common.mail.EmailOutboxService;
+import com.mediq.security.PasswordConfirmationLimiter;
 import com.mediq.security.Role;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountStatus;
-import com.mediq.user.UserAccountService;
 import com.mediq.user.UserAccountService.AccountAuthView;
 import com.mediq.user.UserAccountService.AccountCredentialView;
+import com.mediq.user.UserAccountService;
 import com.mediq.user.UserErrorCode;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -75,6 +76,7 @@ public class AuthServiceImpl implements AuthService {
 	private final TwoFactorStateStore twoFactorStateStore;
 	private final PasskeyService passkeyService;
 	private final PasswordEncoder passwordEncoder;
+	private final PasswordConfirmationLimiter passwordConfirmationLimiter;
 	private final Clock clock;
 
 	public AuthServiceImpl(UserAccountService userAccountService,
@@ -82,7 +84,8 @@ public class AuthServiceImpl implements AuthService {
 			PasswordResetTokenRepository passwordResetTokenRepository, RefreshSessionService refreshSessionService,
 			EmailOutboxService emailOutboxService, ResendVerificationRateLimiter resendRateLimiter,
 			TotpService totpService, TotpSecretCipher totpSecretCipher, TwoFactorStateStore twoFactorStateStore,
-			PasskeyService passkeyService, PasswordEncoder passwordEncoder, Clock clock) {
+			PasskeyService passkeyService, PasswordEncoder passwordEncoder,
+			PasswordConfirmationLimiter passwordConfirmationLimiter, Clock clock) {
 		this.userAccountService = userAccountService;
 		this.verificationTokenRepository = verificationTokenRepository;
 		this.passwordResetTokenRepository = passwordResetTokenRepository;
@@ -94,6 +97,7 @@ public class AuthServiceImpl implements AuthService {
 		this.twoFactorStateStore = twoFactorStateStore;
 		this.passkeyService = passkeyService;
 		this.passwordEncoder = passwordEncoder;
+		this.passwordConfirmationLimiter = passwordConfirmationLimiter;
 		this.clock = clock;
 	}
 
@@ -312,9 +316,15 @@ public class AuthServiceImpl implements AuthService {
 		}
 
 		UUID currentFamilyId = refreshSessionService.requireActiveSessionFamily(accountId, currentRefreshToken);
+		OptionalLong blockedFor = passwordConfirmationLimiter.registerAttempt(accountId);
+		if (blockedFor.isPresent()) {
+			throw AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS,
+					Map.of("retryAfterSeconds", blockedFor.getAsLong()));
+		}
 		if (!passwordEncoder.matches(request.currentPassword(), account.passwordHash())) {
 			throw new AppException(UserErrorCode.INVALID_PASSWORD);
 		}
+		passwordConfirmationLimiter.reset(accountId);
 
 		Instant now = clock.instant();
 		userAccountService.updatePasswordHash(accountId, passwordEncoder.encode(request.newPassword()), false, false);

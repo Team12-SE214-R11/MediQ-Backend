@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.common.api.AppException;
+import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.ImageInfo;
 import com.mediq.security.AccountRevocationLookup;
 import com.mediq.security.JwtTokenProvider;
@@ -296,6 +297,22 @@ class UserControllerWebTest {
 			.content("{\"password\": \"wrong\"}"))
 			.andExpect(status().isForbidden())
 			.andExpect(jsonPath("$.code").value("INVALID_PASSWORD"))
+			.andExpect(header().doesNotExist("Set-Cookie"));
+	}
+
+	@Test
+	void deleteAccountTooManyWrongPasswordsIs429WithRetryAfter() throws Exception {
+		doThrow(AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS, java.util.Map.of("retryAfterSeconds", 540L)))
+			.when(accountDeletionService)
+			.deleteOwnAccount(eq(ME), any());
+
+		mvc.perform(delete("/api/v1/users/me").with(as(ME, Role.NORMAL_USER))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"password\": \"anything\"}"))
+			.andExpect(status().isTooManyRequests())
+			.andExpect(header().string("Retry-After", "540"))
+			.andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
+			.andExpect(jsonPath("$.details.retryAfterSeconds").value(540))
 			.andExpect(header().doesNotExist("Set-Cookie"));
 	}
 

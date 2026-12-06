@@ -13,7 +13,6 @@ import com.mediq.common.api.PaginationResponse;
 import com.mediq.security.Role;
 import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import com.mediq.security.TokenRevocationStore;
-import com.mediq.user.Account;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.AccountRepository.ExpiredSuspensionProjection;
@@ -21,6 +20,7 @@ import com.mediq.user.AccountStateConflictException;
 import com.mediq.user.AccountStateConflictException.ConflictKind;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.UserAccountService;
+import com.mediq.user.entity.Account;
 import org.hibernate.exception.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Autowired;

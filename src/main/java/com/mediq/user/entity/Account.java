@@ -1,10 +1,11 @@
-package com.mediq.user;
+package com.mediq.user.entity;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
 import com.mediq.security.Role;
+import com.mediq.user.AccountStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

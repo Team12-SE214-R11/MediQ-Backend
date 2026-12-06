@@ -14,9 +14,9 @@ import java.util.UUID;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
 import com.mediq.security.TokenRevocationStore;
-import com.mediq.user.Account;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.UserAccountService;
+import com.mediq.user.entity.Account;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 

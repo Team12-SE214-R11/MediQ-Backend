@@ -31,6 +31,7 @@ import com.mediq.common.storage.StorageException;
 import com.mediq.security.Role;
 import com.mediq.user.DoctorBadgeLookup.DoctorBadge;
 import com.mediq.user.dto.PublicProfile;
+import com.mediq.user.entity.Account;
 import com.mediq.user.internal.UserProfileServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -136,6 +137,20 @@ class UserProfileServiceImplTest {
 			assertThatThrownBy(() -> service.getPublicProfile(id)).isInstanceOfSatisfying(AppException.class,
 					ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
 		}
+	}
+
+	@Test
+	void adminProfileIsOnlyForAnAdminAndCarriesNoEmail() {
+		Account admin = member(Role.ADMIN);
+		Account user = member(Role.NORMAL_USER);
+		found(admin);
+		found(user);
+
+		var profile = service.getAdminProfile(admin.getId());
+		assertThat(profile.id()).isEqualTo(admin.getId());
+		assertThat(profile.displayName()).isEqualTo("Nguyễn Duy");
+		assertThatThrownBy(() -> service.getAdminProfile(user.getId())).isInstanceOfSatisfying(AppException.class,
+				ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
 	}
 
 	@Test
