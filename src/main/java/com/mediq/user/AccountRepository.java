@@ -1,5 +1,6 @@
 package com.mediq.user;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -8,7 +9,9 @@ import java.util.UUID;
 import com.mediq.security.Role;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface AccountRepository extends JpaRepository<Account, UUID> {
 
@@ -37,6 +40,40 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 		UUID getId();
 
 		String getUsername();
+
+	}
+
+	/** Claims up to {@code batchSize} expired suspended accounts using {@code FOR UPDATE SKIP LOCKED}. */
+	@Query(value = """
+			SELECT id AS id, token_valid_after AS tokenValidAfter
+			  FROM accounts
+			 WHERE status = 'SUSPENDED' AND suspended_until <= :now
+			 ORDER BY suspended_until, id
+			 LIMIT :batchSize
+			   FOR UPDATE SKIP LOCKED
+			""", nativeQuery = true)
+	List<ExpiredSuspensionProjection> findExpiredSuspensions(@Param("now") Instant now,
+			@Param("batchSize") int batchSize);
+
+	/** Reactivates expired suspended accounts without clearing {@code token_valid_after} (NFR-04.6). */
+	@Modifying(clearAutomatically = true, flushAutomatically = true)
+	@Query("""
+			update Account a
+			set a.status = com.mediq.user.AccountStatus.ACTIVE,
+			    a.suspendedUntil = null,
+			    a.suspensionReason = null
+			where a.id in :ids
+			  and a.status = com.mediq.user.AccountStatus.SUSPENDED
+			  and a.suspendedUntil <= :now
+			""")
+	int unsuspendByIds(@Param("ids") Collection<UUID> ids, @Param("now") Instant now);
+
+	/** Projection of expired suspended accounts for auto-unsuspend and Redis cache refresh. */
+	interface ExpiredSuspensionProjection {
+
+		UUID getId();
+
+		Instant getTokenValidAfter();
 
 	}
 

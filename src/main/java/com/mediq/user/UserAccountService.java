@@ -67,6 +67,9 @@ public interface UserAccountService {
 	/** Suspends an account and immediately invalidates its active Access Tokens in DB and Redis (BR-22, NFR-04.6). */
 	void suspendAccount(UUID accountId, Instant suspendedUntil, String reason);
 
+	/** Reactivates up to {@code batchSize} expired suspended accounts without clearing {@code tokenValidAfter}. */
+	int autoUnsuspendExpiredAccounts(int batchSize);
+
 	/** Persists the encrypted TOTP secret and activates 2FA on the account (UC-AUTH-007.1). */
 	void enableTwoFactor(UUID accountId, String encryptedTotpSecret);
 

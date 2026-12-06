@@ -5,13 +5,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.scheduling.annotation.Async;
-import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-/** Dispatches outbox emails asynchronously after DB commit and polls periodically for retries. */
+/** Dispatches outbox emails asynchronously immediately after DB commit; periodic retries run in {@code com.mediq.job}. */
 @Component
 public class EmailOutboxWorker {
 
@@ -32,15 +30,6 @@ public class EmailOutboxWorker {
 		catch (RuntimeException ex) {
 			log.warn("Immediate after-commit email dispatch failed for {}; scheduler will retry", event.outboxId(), ex);
 		}
-	}
-
-	/**
-	 * Polls and dispatches due outbox emails under a distributed ShedLock lease.
-	 */
-	@Scheduled(fixedDelayString = "${mediq.mail.outbox.poll-delay}")
-	@SchedulerLock(name = "EMAIL_OUTBOX_RETRY", lockAtMostFor = "PT5M", lockAtLeastFor = "PT2S")
-	public void pollPendingEmails() {
-		outboxService.dispatchDueEmails();
 	}
 
 }

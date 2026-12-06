@@ -2,6 +2,7 @@ package com.mediq.common.storage;
 
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 import io.minio.ListObjectsArgs;
@@ -65,6 +66,24 @@ public class MinioStorageAdapter implements StorageAdapter {
 		}
 		catch (Exception ex) {
 			throw new StorageException("Could not delete objects under " + prefix, ex);
+		}
+	}
+
+	/** Removes exact object keys from the public bucket; absent keys succeed idempotently in MinIO. */
+	@Override
+	public void deletePublicObjects(Collection<String> keys) {
+		if (keys == null || keys.isEmpty()) {
+			return;
+		}
+		try {
+			for (String key : keys) {
+				if (key != null && !key.isBlank()) {
+					minioClient.removeObject(RemoveObjectArgs.builder().bucket(PUBLIC_BUCKET).object(key).build());
+				}
+			}
+		}
+		catch (Exception ex) {
+			throw new StorageException("Could not delete public objects " + keys, ex);
 		}
 	}
 

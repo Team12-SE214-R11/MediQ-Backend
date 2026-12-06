@@ -3,6 +3,7 @@ package com.mediq.user.internal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -12,6 +13,7 @@ import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.Account;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountRepository;
+import com.mediq.user.AccountRepository.ExpiredSuspensionProjection;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.UserAccountService;
 import org.hibernate.exception.ConstraintViolationException;
@@ -179,6 +181,26 @@ public class UserAccountServiceImpl implements UserAccountService {
 		if (tokenRevocationStore != null) {
 			tokenRevocationStore.cacheAuthState(accountId, authState);
 		}
+	}
+
+	/**
+	 * Automatically reactivates expired {@code SUSPENDED} accounts (FR-10, BR-22) while preserving
+	 * {@code token_valid_after} so pre-suspension tokens remain rejected (NFR-04.6).
+	 */
+	@Override
+	@Transactional
+	public int autoUnsuspendExpiredAccounts(int batchSize) {
+		Instant now = clock.instant();
+		List<ExpiredSuspensionProjection> due = accountRepository.findExpiredSuspensions(now, batchSize);
+		if (due.isEmpty()) {
+			return 0;
+		}
+		List<UUID> ids = due.stream().map(ExpiredSuspensionProjection::getId).toList();
+		int updated = accountRepository.unsuspendByIds(ids, now);
+		for (ExpiredSuspensionProjection row : due) {
+			overwriteAuthStateCache(row.getId(), new AccountAuthState(true, row.getTokenValidAfter()));
+		}
+		return updated;
 	}
 
 	/** Stores the encrypted Base32 TOTP secret and activates 2FA for the account. */

@@ -75,6 +75,18 @@ public class EmailOutboxService {
 		return saved.getId();
 	}
 
+	/** Marks overdue {@code PENDING} outbox rows as {@code FAILED} ({@code EXPIRED}) and clears their payloads. */
+	@Transactional
+	public int expireOverduePending(int batchSize) {
+		return repository.expireOverduePending(clock.instant(), batchSize);
+	}
+
+	/** Physically removes completed outbox rows older than {@code retention}. */
+	@Transactional
+	public int purgeCompletedOlderThan(Duration retention, int batchSize) {
+		return repository.purgeCompletedOlderThan(clock.instant().minus(retention), batchSize);
+	}
+
 	public int dispatchDueEmails() {
 		Instant now = clock.instant();
 		List<EmailOutbox> due = repository.findDuePending(now, PageRequest.of(0, properties.outbox().batchSize()));
