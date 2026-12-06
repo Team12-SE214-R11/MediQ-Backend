@@ -98,19 +98,19 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 	}
 
 	private boolean isAccountRevoked(UUID accountId, Instant issuedAt) {
-		Optional<Instant> cachedRevokedAt = tokenRevocationStore.findAccountRevokedAt(accountId);
-		if (cachedRevokedAt.isPresent() && !issuedAt.isAfter(cachedRevokedAt.get())) {
-			return true;
-		}
-		Optional<AccountRevocationLookup.AccountAuthState> state = accountRevocationLookup.findAuthState(accountId);
-		if (state.isEmpty()) {
-			return true;
-		}
-		AccountRevocationLookup.AccountAuthState authState = state.get();
+		AccountRevocationLookup.AccountAuthState authState = tokenRevocationStore.findCachedAuthState(accountId)
+			.orElseGet(() -> loadAndCacheAuthState(accountId));
 		if (!authState.active()) {
 			return true;
 		}
 		return authState.tokenValidAfter() != null && !issuedAt.isAfter(authState.tokenValidAfter());
+	}
+
+	private AccountRevocationLookup.AccountAuthState loadAndCacheAuthState(UUID accountId) {
+		AccountRevocationLookup.AccountAuthState loaded = accountRevocationLookup.findAuthState(accountId)
+			.orElseGet(() -> new AccountRevocationLookup.AccountAuthState(false, null));
+		tokenRevocationStore.cacheAuthState(accountId, loaded);
+		return loaded;
 	}
 
 	private void reject(HttpServletResponse response, CommonErrorCode errorCode) throws IOException {

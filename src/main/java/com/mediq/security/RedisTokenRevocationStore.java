@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -18,7 +19,13 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 
 	static final String JTI_KEY_PREFIX = "mediq:blacklist:jti:";
 
-	static final String ACCOUNT_KEY_PREFIX = "mediq:revoked_account:";
+	static final String TOKEN_VALID_AFTER_KEY_PREFIX = "mediq:token_valid_after:";
+
+	static final String NO_CUTOFF_VALUE = "NONE";
+
+	static final String INACTIVE_VALUE = "INACTIVE";
+
+	private static final String INACTIVE_PREFIX = INACTIVE_VALUE + "|";
 
 	private final StringRedisTemplate redisTemplate;
 
@@ -26,12 +33,14 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 
 	private final Clock clock;
 
+	/** Creates a Redis token revocation and {@code token_valid_after} cache store. */
 	public RedisTokenRevocationStore(StringRedisTemplate redisTemplate, SecurityProperties properties, Clock clock) {
 		this.redisTemplate = redisTemplate;
 		this.properties = properties;
 		this.clock = clock;
 	}
 
+	/** Stores a logged-out Access Token {@code jti} in Redis until it naturally expires. */
 	@Override
 	public void blacklistAccessToken(String jti, Instant expiresAt) {
 		if (jti == null || jti.isBlank() || expiresAt == null) {
@@ -44,6 +53,7 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 		redisTemplate.opsForValue().set(JTI_KEY_PREFIX + jti, "1", remaining);
 	}
 
+	/** Checks whether the Access Token {@code jti} is blacklisted in Redis. */
 	@Override
 	public boolean isAccessTokenBlacklisted(String jti) {
 		if (jti == null || jti.isBlank()) {
@@ -52,25 +62,64 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 		return Boolean.TRUE.equals(redisTemplate.hasKey(JTI_KEY_PREFIX + jti));
 	}
 
+	/** Caches an active account {@code token_valid_after} timestamp for the Access Token lifetime. */
 	@Override
 	public void revokeAccountTokens(UUID accountId, Instant revokedAt) {
 		if (accountId == null || revokedAt == null) {
 			return;
 		}
-		redisTemplate.opsForValue()
-			.set(ACCOUNT_KEY_PREFIX + accountId, Long.toString(revokedAt.toEpochMilli()),
-					properties.jwt().accessTtl());
+		cacheAuthState(accountId, new AccountAuthState(true, revokedAt));
 	}
 
+	/** Writes {@code mediq:token_valid_after:{id}} in Redis, caching both cutoff timestamps and absence ({@code NONE}). */
 	@Override
-	public Optional<Instant> findAccountRevokedAt(UUID accountId) {
+	public void cacheAuthState(UUID accountId, AccountAuthState authState) {
+		if (accountId == null || authState == null) {
+			return;
+		}
+		redisTemplate.opsForValue()
+			.set(TOKEN_VALID_AFTER_KEY_PREFIX + accountId, serialize(authState), properties.jwt().accessTtl());
+	}
+
+	/** Reads {@code mediq:token_valid_after:{id}} from Redis, returning empty on cache miss or malformed values. */
+	@Override
+	public Optional<AccountAuthState> findCachedAuthState(UUID accountId) {
 		if (accountId == null) {
 			return Optional.empty();
 		}
-		String raw = redisTemplate.opsForValue().get(ACCOUNT_KEY_PREFIX + accountId);
+		String raw = redisTemplate.opsForValue().get(TOKEN_VALID_AFTER_KEY_PREFIX + accountId);
 		if (raw == null || raw.isBlank()) {
 			return Optional.empty();
 		}
+		return deserialize(raw);
+	}
+
+	private static String serialize(AccountAuthState authState) {
+		if (!authState.active()) {
+			return authState.tokenValidAfter() == null
+					? INACTIVE_VALUE
+					: INACTIVE_PREFIX + authState.tokenValidAfter().toEpochMilli();
+		}
+		return authState.tokenValidAfter() == null
+				? NO_CUTOFF_VALUE
+				: Long.toString(authState.tokenValidAfter().toEpochMilli());
+	}
+
+	private static Optional<AccountAuthState> deserialize(String raw) {
+		if (NO_CUTOFF_VALUE.equals(raw)) {
+			return Optional.of(new AccountAuthState(true, null));
+		}
+		if (INACTIVE_VALUE.equals(raw)) {
+			return Optional.of(new AccountAuthState(false, null));
+		}
+		if (raw.startsWith(INACTIVE_PREFIX)) {
+			return parseEpochMillis(raw.substring(INACTIVE_PREFIX.length()))
+				.map(cutoff -> new AccountAuthState(false, cutoff));
+		}
+		return parseEpochMillis(raw).map(cutoff -> new AccountAuthState(true, cutoff));
+	}
+
+	private static Optional<Instant> parseEpochMillis(String raw) {
 		try {
 			return Optional.of(Instant.ofEpochMilli(Long.parseLong(raw)));
 		}
