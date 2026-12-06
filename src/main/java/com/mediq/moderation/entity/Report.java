@@ -71,6 +71,34 @@ public class Report {
 		this.reason = reason;
 	}
 
+	/** Transitions from {@code PENDING} to {@code REVIEWING} (API-ADM-04, UC-ADM-003). */
+	public void startReview(UUID adminId, Instant now) {
+		this.status = Status.REVIEWING;
+		this.handledBy = adminId;
+		this.reviewedAt = now;
+	}
+
+	/** Transitions from {@code REVIEWING} to {@code RESOLVED} (API-ADM-05, UC-ADM-004). */
+	public void resolve(UUID adminId, Instant now) {
+		this.status = Status.RESOLVED;
+		this.handledBy = adminId;
+		this.reviewedAt = now;
+	}
+
+	/** Transitions from {@code REVIEWING} to {@code REJECTED} (API-ADM-06, UC-ADM-005). */
+	public void reject(UUID adminId, Instant now) {
+		this.status = Status.REJECTED;
+		this.handledBy = adminId;
+		this.reviewedAt = now;
+	}
+
+	/** Transitions from {@code REJECTED} back to {@code REVIEWING} (API-ADM-07, UC-ADM-006). */
+	public void reopen(UUID adminId, Instant now) {
+		this.status = Status.REVIEWING;
+		this.handledBy = adminId;
+		this.reviewedAt = now;
+	}
+
 	public UUID getId() {
 		return id;
 	}

@@ -1,9 +1,12 @@
 package com.mediq.moderation;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.UUID;
 
 import com.mediq.moderation.entity.Report;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -28,5 +31,51 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
 			""")
 	int resolveOpenAgainstAccount(@Param("accountId") UUID accountId, @Param("note") String note,
 			@Param("now") Instant now);
+
+	/** Checks whether the reporter already has an open report against the same target (API-ADM-01). */
+	boolean existsByReporterIdAndTargetTypeAndTargetIdAndStatusIn(UUID reporterId, Report.TargetType targetType,
+			UUID targetId, Collection<Report.Status> statuses);
+
+	/** Counts reports in a given status for the admin dashboard (API-ADM-16). */
+	long countByStatus(Report.Status status);
+
+	/**
+	 * Lists reports filtered by optional {@code status}, {@code targetType}, and {@code relatedUserId} (the reported
+	 * account or reported content's author), ordered newest-first (API-ADM-02, UC-ADM-002).
+	 */
+	@Query(value = """
+			SELECT r.*
+			  FROM reports r
+			  LEFT JOIN questions q ON r.target_type = 'QUESTION' AND q.id = r.target_id
+			  LEFT JOIN articles  a ON r.target_type = 'ARTICLE'  AND a.id = r.target_id
+			  LEFT JOIN comments  c ON r.target_type = 'COMMENT'  AND c.id = r.target_id
+			 WHERE (CAST(:status AS varchar) IS NULL OR r.status = CAST(:status AS varchar))
+			   AND (CAST(:targetType AS varchar) IS NULL OR r.target_type = CAST(:targetType AS varchar))
+			   AND (
+			       CAST(:relatedUserId AS uuid) IS NULL
+			       OR (r.target_type = 'ACCOUNT'  AND r.target_id = CAST(:relatedUserId AS uuid))
+			       OR (r.target_type = 'QUESTION' AND q.author_id = CAST(:relatedUserId AS uuid))
+			       OR (r.target_type = 'ARTICLE'  AND a.author_id = CAST(:relatedUserId AS uuid))
+			       OR (r.target_type = 'COMMENT'  AND c.author_id = CAST(:relatedUserId AS uuid))
+			   )
+			 ORDER BY r.created_at DESC, r.id DESC
+			""", countQuery = """
+			SELECT COUNT(*)
+			  FROM reports r
+			  LEFT JOIN questions q ON r.target_type = 'QUESTION' AND q.id = r.target_id
+			  LEFT JOIN articles  a ON r.target_type = 'ARTICLE'  AND a.id = r.target_id
+			  LEFT JOIN comments  c ON r.target_type = 'COMMENT'  AND c.id = r.target_id
+			 WHERE (CAST(:status AS varchar) IS NULL OR r.status = CAST(:status AS varchar))
+			   AND (CAST(:targetType AS varchar) IS NULL OR r.target_type = CAST(:targetType AS varchar))
+			   AND (
+			       CAST(:relatedUserId AS uuid) IS NULL
+			       OR (r.target_type = 'ACCOUNT'  AND r.target_id = CAST(:relatedUserId AS uuid))
+			       OR (r.target_type = 'QUESTION' AND q.author_id = CAST(:relatedUserId AS uuid))
+			       OR (r.target_type = 'ARTICLE'  AND a.author_id = CAST(:relatedUserId AS uuid))
+			       OR (r.target_type = 'COMMENT'  AND c.author_id = CAST(:relatedUserId AS uuid))
+			   )
+			""", nativeQuery = true)
+	Page<Report> findQueue(@Param("status") String status, @Param("targetType") String targetType,
+			@Param("relatedUserId") UUID relatedUserId, Pageable pageable);
 
 }
