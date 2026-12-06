@@ -24,6 +24,7 @@ import com.mediq.common.mail.EmailTemplateRenderer;
 import com.mediq.common.mail.MailAdapter;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.common.storage.StorageException;
+import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import com.mediq.security.Role;
 import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.internal.AccountDeletionServiceImpl;
@@ -56,9 +57,6 @@ class AccountDeletionServiceImplTest {
 	private TokenRevocationStore tokenRevocationStore;
 
 	@Mock
-	private AccountRevocationLookupImpl revocationLookup;
-
-	@Mock
 	private StorageAdapter storage;
 
 	@Mock
@@ -72,8 +70,8 @@ class AccountDeletionServiceImplTest {
 	@BeforeEach
 	void setUp() {
 		service = new AccountDeletionServiceImpl(accountRepository, passwordEncoder,
-				TransactionOperations.withoutTransaction(), List.of(participant), tokenRevocationStore,
-				revocationLookup, storage, mailAdapter, renderer, Clock.fixed(NOW, ZoneOffset.UTC));
+				TransactionOperations.withoutTransaction(), List.of(participant), tokenRevocationStore, storage,
+				mailAdapter, renderer, Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	private Account member(Role role) {
@@ -118,11 +116,10 @@ class AccountDeletionServiceImplTest {
 
 		service.deleteOwnAccount(account.getId(), PASSWORD);
 
-		InOrder order = inOrder(accountRepository, participant, tokenRevocationStore, revocationLookup);
+		InOrder order = inOrder(accountRepository, participant, tokenRevocationStore);
 		order.verify(accountRepository).saveAndFlush(account);
 		order.verify(participant).onAccountDeleting(account.getId(), NOW);
-		order.verify(tokenRevocationStore).revokeAccountTokens(account.getId(), NOW);
-		order.verify(revocationLookup).evict(account.getId());
+		order.verify(tokenRevocationStore).cacheAuthState(account.getId(), new AccountAuthState(false, NOW));
 	}
 
 	@Test
@@ -199,7 +196,7 @@ class AccountDeletionServiceImplTest {
 		doThrow(new IllegalStateException("smtp down")).when(mailAdapter).send(anyString(), anyString(), anyString(),
 				anyString());
 		doThrow(new StorageException("minio down", null)).when(storage).deletePublicPrefix(anyString());
-		doThrow(new IllegalStateException("redis down")).when(tokenRevocationStore).revokeAccountTokens(any(), any());
+		doThrow(new IllegalStateException("redis down")).when(tokenRevocationStore).cacheAuthState(any(), any());
 
 		service.deleteOwnAccount(account.getId(), PASSWORD);
 

@@ -145,12 +145,10 @@ class UserAccountServiceImplTest {
 	}
 
 	@Test
-	void updatePasswordHashWithRevokeAndSuspendRecordTokenCutoffInDbAndRedis() {
+	void updatePasswordHashWithRevokeAndSuspendRecordTokenCutoffInDbBeforeCacheOverwrite() {
 		TokenRevocationStore revocationStore = mock(TokenRevocationStore.class);
-		StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-		AccountRevocationLookupImpl lookup = new AccountRevocationLookupImpl(accountRepository, redisTemplate);
 		UserAccountServiceImpl service = new UserAccountServiceImpl(accountRepository, Clock.fixed(NOW, ZoneOffset.UTC),
-				revocationStore, lookup);
+				revocationStore);
 
 		UUID id = UUID.randomUUID();
 		Account account = Account.createNormalUser("u@example.test", "user1", "User", "hash", NOW.minusSeconds(60));
@@ -158,37 +156,12 @@ class UserAccountServiceImplTest {
 
 		service.updatePasswordHash(id, "reset-hash", true, true);
 		assertThat(account.getTokenValidAfter()).isEqualTo(NOW);
-		verify(revocationStore).revokeAccountTokens(id, NOW);
-		verify(redisTemplate).delete("mediq:auth_state:" + id);
+		verify(revocationStore).cacheAuthState(id, new AccountRevocationLookup.AccountAuthState(true, NOW));
 
 		service.suspendAccount(id, NOW.plus(Duration.ofDays(7)), "Policy violation");
 		assertThat(account.getStatus()).isEqualTo(AccountStatus.SUSPENDED);
 		assertThat(account.getTokenValidAfter()).isEqualTo(NOW);
-		verify(revocationStore, times(2)).revokeAccountTokens(id, NOW);
-		verify(redisTemplate, times(2)).delete("mediq:auth_state:" + id);
-	}
-
-	@Test
-	@SuppressWarnings("unchecked")
-	void accountRevocationLookupUsesShortLivedRedisCacheAfterFirstDbRead() {
-		StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-		ValueOperations<String, String> valueOps = mock(ValueOperations.class);
-		when(redisTemplate.opsForValue()).thenReturn(valueOps);
-
-		UUID id = UUID.randomUUID();
-		Account active = Account.createNormalUser("u@example.test", "user1", "User", "hash", NOW.minusSeconds(60));
-		ReflectionTestUtils.setField(active, "tokenValidAfter", NOW);
-		when(valueOps.get("mediq:auth_state:" + id)).thenReturn(null, "1|" + NOW.toEpochMilli());
-		when(accountRepository.findById(id)).thenReturn(Optional.of(active));
-
-		AccountRevocationLookupImpl lookup = new AccountRevocationLookupImpl(accountRepository, redisTemplate);
-		Optional<AccountRevocationLookup.AccountAuthState> first = lookup.findAuthState(id);
-		Optional<AccountRevocationLookup.AccountAuthState> second = lookup.findAuthState(id);
-
-		assertThat(first).contains(new AccountRevocationLookup.AccountAuthState(true, NOW));
-		assertThat(second).contains(new AccountRevocationLookup.AccountAuthState(true, NOW));
-		verify(accountRepository, times(1)).findById(id);
-		verify(valueOps).set("mediq:auth_state:" + id, "1|" + NOW.toEpochMilli(), Duration.ofSeconds(30));
+		verify(revocationStore).cacheAuthState(id, new AccountRevocationLookup.AccountAuthState(false, NOW));
 	}
 
 }

@@ -92,10 +92,11 @@ class RedisTokenBlacklistIntegrationTest {
 		mvc.perform(get("/api/v1/integration-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isNotFound());
 
-		// Short-lived auth-state cache in Redis is populated after first request.
-		String authStateKey = "mediq:auth_state:" + userId;
-		assertThat(redisTemplate.hasKey(authStateKey)).isTrue();
-		assertThat(redisTemplate.getExpire(authStateKey)).isNotNull().isPositive().isLessThanOrEqualTo(30L);
+		// Negative-cache "NONE" in mediq:token_valid_after:{id} is populated after first request.
+		String tokenValidAfterKey = "mediq:token_valid_after:" + userId;
+		assertThat(redisTemplate.opsForValue().get(tokenValidAfterKey)).isEqualTo("NONE");
+		assertThat(redisTemplate.getExpire(tokenValidAfterKey)).isNotNull().isPositive()
+			.isLessThanOrEqualTo(Duration.ofMinutes(15).toSeconds());
 
 		// Simulate logout: blacklist JTI in real Redis with remaining lifetime.
 		tokenRevocationStore.blacklistAccessToken(issued.jti(), issued.expiresAt());
@@ -114,7 +115,7 @@ class RedisTokenBlacklistIntegrationTest {
 		UUID userId = createActiveAccount().getId();
 		JwtTokenProvider.IssuedAccessToken issued = jwtTokenProvider.issueAccessToken(userId, Role.VERIFIED_DOCTOR,
 				"ACTIVE");
-		String redisKey = "mediq:revoked_account:" + userId;
+		String redisKey = "mediq:token_valid_after:" + userId;
 		createdKeys.add(redisKey);
 
 		tokenRevocationStore.revokeAccountTokens(userId, Instant.now());
@@ -131,14 +132,19 @@ class RedisTokenBlacklistIntegrationTest {
 				"ACTIVE");
 
 		userAccountService.suspendAccount(userId, Instant.now().plus(Duration.ofDays(1)), "Violation");
-		assertThat(redisTemplate.hasKey("mediq:revoked_account:" + userId)).isTrue();
+		String key = "mediq:token_valid_after:" + userId;
+		assertThat(redisTemplate.hasKey(key)).isTrue();
 
-		// Simulate Redis flush / restart: no revocation or cache entries remain in Redis.
-		redisTemplate.delete(List.of("mediq:revoked_account:" + userId, "mediq:auth_state:" + userId));
+		// Simulate Redis FLUSHALL: no revocation or cache entries remain in Redis.
+		redisTemplate.getConnectionFactory().getConnection().serverCommands().flushAll();
+		assertThat(redisTemplate.hasKey(key)).isFalse();
 
 		mvc.perform(get("/api/v1/integration-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+
+		// Cache miss reads DB and repopulates mediq:token_valid_after:{id} in Redis.
+		assertThat(redisTemplate.opsForValue().get(key)).startsWith("INACTIVE");
 	}
 
 	@Test
@@ -147,7 +153,7 @@ class RedisTokenBlacklistIntegrationTest {
 		JwtTokenProvider.IssuedAccessToken deletedToken = jwtTokenProvider.issueAccessToken(deletedUserId,
 				Role.NORMAL_USER, "ACTIVE");
 		jdbcTemplate.update("UPDATE accounts SET status = 'DELETED' WHERE id = ?", deletedUserId);
-		redisTemplate.delete(List.of("mediq:revoked_account:" + deletedUserId, "mediq:auth_state:" + deletedUserId));
+		redisTemplate.delete("mediq:token_valid_after:" + deletedUserId);
 
 		mvc.perform(get("/api/v1/integration-probe")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + deletedToken.token()))
@@ -157,7 +163,7 @@ class RedisTokenBlacklistIntegrationTest {
 		UUID unknownUserId = UUID.randomUUID();
 		JwtTokenProvider.IssuedAccessToken unknownToken = jwtTokenProvider.issueAccessToken(unknownUserId,
 				Role.NORMAL_USER, "ACTIVE");
-		createdKeys.add("mediq:auth_state:" + unknownUserId);
+		createdKeys.add("mediq:token_valid_after:" + unknownUserId);
 
 		mvc.perform(get("/api/v1/integration-probe")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + unknownToken.token()))
@@ -172,8 +178,7 @@ class RedisTokenBlacklistIntegrationTest {
 		account.markEmailVerified();
 		Account saved = accountRepository.saveAndFlush(account);
 		createdAccountIds.add(saved.getId());
-		createdKeys.add("mediq:auth_state:" + saved.getId());
-		createdKeys.add("mediq:revoked_account:" + saved.getId());
+		createdKeys.add("mediq:token_valid_after:" + saved.getId());
 		return saved;
 	}
 

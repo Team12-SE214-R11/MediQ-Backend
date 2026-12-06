@@ -69,7 +69,7 @@ class RedisTokenRevocationStoreTest {
 
 	@Test
 	@SuppressWarnings("unchecked")
-	void storesAndReadsAccountRevocationTimestamp() {
+	void storesAndReadsAccountTokenValidAfterAndAbsenceInRedis() {
 		StringRedisTemplate redis = mock(StringRedisTemplate.class);
 		ValueOperations<String, String> ops = mock(ValueOperations.class);
 		when(redis.opsForValue()).thenReturn(ops);
@@ -79,12 +79,32 @@ class RedisTokenRevocationStoreTest {
 		UUID accountId = UUID.randomUUID();
 		store.revokeAccountTokens(accountId, FIXED_NOW);
 
-		verify(ops).set(RedisTokenRevocationStore.ACCOUNT_KEY_PREFIX + accountId,
+		verify(ops).set(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,
 				Long.toString(FIXED_NOW.toEpochMilli()), Duration.ofMinutes(15));
 
-		when(ops.get(RedisTokenRevocationStore.ACCOUNT_KEY_PREFIX + accountId))
+		when(ops.get(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId))
 			.thenReturn(Long.toString(FIXED_NOW.toEpochMilli()));
-		assertThat(store.findAccountRevokedAt(accountId)).contains(FIXED_NOW);
+		assertThat(store.findCachedAuthState(accountId))
+			.contains(new AccountRevocationLookup.AccountAuthState(true, FIXED_NOW));
+
+		// Negative-cache active account without cutoff ("NONE") and inactive account ("INACTIVE|<ms>").
+		store.cacheAuthState(accountId, new AccountRevocationLookup.AccountAuthState(true, null));
+		verify(ops).set(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,
+				RedisTokenRevocationStore.NO_CUTOFF_VALUE, Duration.ofMinutes(15));
+
+		when(ops.get(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId))
+			.thenReturn(RedisTokenRevocationStore.NO_CUTOFF_VALUE);
+		assertThat(store.findCachedAuthState(accountId))
+			.contains(new AccountRevocationLookup.AccountAuthState(true, null));
+
+		store.cacheAuthState(accountId, new AccountRevocationLookup.AccountAuthState(false, FIXED_NOW));
+		verify(ops).set(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,
+				"INACTIVE|" + FIXED_NOW.toEpochMilli(), Duration.ofMinutes(15));
+
+		when(ops.get(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId))
+			.thenReturn("INACTIVE|" + FIXED_NOW.toEpochMilli());
+		assertThat(store.findCachedAuthState(accountId))
+			.contains(new AccountRevocationLookup.AccountAuthState(false, FIXED_NOW));
 	}
 
 }
