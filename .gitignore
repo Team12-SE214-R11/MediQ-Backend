@@ -37,4 +37,6 @@ build/
 
 ### Env ###
 .env
+.env.dev
+.env.prod
 certs/
