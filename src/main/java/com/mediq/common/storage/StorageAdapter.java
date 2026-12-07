@@ -1,5 +1,7 @@
 package com.mediq.common.storage;
 
+import java.io.InputStream;
+
 /**
  * Object storage used by feature modules (ADR-001, Component Diagram). Only the public bucket is exposed here:
  * avatars and content images. License images use a separate private-bucket adapter in the verification module.
@@ -8,6 +10,9 @@ public interface StorageAdapter {
 
 	/** Stores one object in the public bucket, replacing any object with the same key. */
 	void putPublic(String key, byte[] content, String contentType);
+
+	/** Opens an object using the backend's storage credentials. The caller must close the stream. */
+	InputStream openPublic(String key);
 
 	/** Removes every public object whose key starts with {@code prefix}. A prefix without objects is not an error. */
 	void deletePublicPrefix(String prefix);

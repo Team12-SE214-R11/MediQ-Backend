@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -125,10 +126,38 @@ class SecurityConfigWebTest {
 	}
 
 	@Test
-	void postImagesRequiresAuthenticationEvenThoughGetImagesIsPublic() throws Exception {
+	void postImagesRequiresAnAllowedRole() throws Exception {
 		mvc.perform(post("/api/v1/images"))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+		mvc.perform(post("/api/v1/images").with(user("admin").roles("ADMIN")))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
+		mvc.perform(post("/api/v1/images").with(user("member").roles("NORMAL_USER"))).andExpect(status().isOk());
+		mvc.perform(post("/api/v1/images").with(user("doctor").roles("VERIFIED_DOCTOR"))).andExpect(status().isOk());
+	}
+
+	@Test
+	void previewRemainsPrivateForGetAndHead() throws Exception {
+		String preview = "/api/v1/images/812354e9-9582-46ee-b3aa-da4a9af2d674/preview/display";
+
+		mvc.perform(get(preview)).andExpect(status().isUnauthorized());
+		mvc.perform(head(preview)).andExpect(status().isUnauthorized());
+		mvc.perform(get(preview).with(user("admin").roles("ADMIN")))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
+		mvc.perform(get(preview).with(user("member").roles("NORMAL_USER"))).andExpect(status().isOk());
+		mvc.perform(head(preview).with(user("doctor").roles("VERIFIED_DOCTOR"))).andExpect(status().isOk());
+	}
+
+	@Test
+	void publicContentMediaAllowsOnlyReadsWithoutAuthentication() throws Exception {
+		String media = "/media/content/812354e9-9582-46ee-b3aa-da4a9af2d674/display.webp";
+
+		// This slice has no media controller: a 404 confirms that anonymous reads reached Spring MVC.
+		mvc.perform(get(media)).andExpect(status().isNotFound());
+		mvc.perform(head(media)).andExpect(status().isNotFound());
+		mvc.perform(post(media)).andExpect(status().isUnauthorized());
 	}
 
 	@Test
@@ -198,6 +227,11 @@ class SecurityConfigWebTest {
 
 		@GetMapping("/images/sample.webp")
 		String publicImage() {
+			return "ok";
+		}
+
+		@GetMapping("/images/{id}/preview/{variant}")
+		String previewImage() {
 			return "ok";
 		}
 
