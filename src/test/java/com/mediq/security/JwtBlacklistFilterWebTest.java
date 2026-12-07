@@ -72,8 +72,8 @@ class JwtBlacklistFilterWebTest {
 		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isOk());
 
-		verify(tokenRevocationStore).cacheAuthState(userId,
-				new AccountRevocationLookup.AccountAuthState(true, null));
+		verify(tokenRevocationStore).cacheAuthStateIfAbsent(userId,
+				new AccountRevocationLookup.AccountAuthState(true, null), java.time.Duration.ofSeconds(30));
 	}
 
 	@Test

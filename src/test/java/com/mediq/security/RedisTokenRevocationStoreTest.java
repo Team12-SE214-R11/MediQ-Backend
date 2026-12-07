@@ -77,10 +77,15 @@ class RedisTokenRevocationStoreTest {
 				Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
 
 		UUID accountId = UUID.randomUUID();
-		store.revokeAccountTokens(accountId, FIXED_NOW);
+		store.cacheAuthState(accountId, new AccountRevocationLookup.AccountAuthState(true, FIXED_NOW));
 
 		verify(ops).set(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,
 				Long.toString(FIXED_NOW.toEpochMilli()), Duration.ofMinutes(15));
+
+		store.cacheAuthStateIfAbsent(accountId, new AccountRevocationLookup.AccountAuthState(true, null),
+				Duration.ofSeconds(30));
+		verify(ops).setIfAbsent(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,
+				RedisTokenRevocationStore.NO_CUTOFF_VALUE, Duration.ofSeconds(30));
 
 		when(ops.get(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId))
 			.thenReturn(Long.toString(FIXED_NOW.toEpochMilli()));

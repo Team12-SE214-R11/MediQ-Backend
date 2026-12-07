@@ -118,7 +118,8 @@ class RedisTokenBlacklistIntegrationTest {
 		String redisKey = "mediq:token_valid_after:" + userId;
 		createdKeys.add(redisKey);
 
-		tokenRevocationStore.revokeAccountTokens(userId, Instant.now());
+		tokenRevocationStore.cacheAuthState(userId,
+				new com.mediq.security.AccountRevocationLookup.AccountAuthState(true, Instant.now()));
 
 		mvc.perform(get("/api/v1/integration-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isUnauthorized())
@@ -135,8 +136,8 @@ class RedisTokenBlacklistIntegrationTest {
 		String key = "mediq:token_valid_after:" + userId;
 		assertThat(redisTemplate.hasKey(key)).isTrue();
 
-		// Simulate Redis FLUSHALL: no revocation or cache entries remain in Redis.
-		redisTemplate.getConnectionFactory().getConnection().serverCommands().flushAll();
+		// Simulate Redis cache miss by deleting only this test account's key.
+		redisTemplate.delete(key);
 		assertThat(redisTemplate.hasKey(key)).isFalse();
 
 		mvc.perform(get("/api/v1/integration-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
