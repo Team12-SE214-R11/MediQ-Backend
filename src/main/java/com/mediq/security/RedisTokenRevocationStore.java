@@ -62,15 +62,6 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 		return Boolean.TRUE.equals(redisTemplate.hasKey(JTI_KEY_PREFIX + jti));
 	}
 
-	/** Caches an active account {@code token_valid_after} timestamp for the Access Token lifetime. */
-	@Override
-	public void revokeAccountTokens(UUID accountId, Instant revokedAt) {
-		if (accountId == null || revokedAt == null) {
-			return;
-		}
-		cacheAuthState(accountId, new AccountAuthState(true, revokedAt));
-	}
-
 	/** Writes {@code mediq:token_valid_after:{id}} in Redis, caching both cutoff timestamps and absence ({@code NONE}). */
 	@Override
 	public void cacheAuthState(UUID accountId, AccountAuthState authState) {
@@ -79,6 +70,16 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 		}
 		redisTemplate.opsForValue()
 			.set(TOKEN_VALID_AFTER_KEY_PREFIX + accountId, serialize(authState), properties.jwt().accessTtl());
+	}
+
+	/** Writes {@code mediq:token_valid_after:{id}} only if absent ({@code SET NX}) with the given short TTL. */
+	@Override
+	public void cacheAuthStateIfAbsent(UUID accountId, AccountAuthState authState, Duration ttl) {
+		if (accountId == null || authState == null || ttl == null || ttl.isZero() || ttl.isNegative()) {
+			return;
+		}
+		redisTemplate.opsForValue()
+			.setIfAbsent(TOKEN_VALID_AFTER_KEY_PREFIX + accountId, serialize(authState), ttl);
 	}
 
 	/** Reads {@code mediq:token_valid_after:{id}} from Redis, returning empty on cache miss or malformed values. */
