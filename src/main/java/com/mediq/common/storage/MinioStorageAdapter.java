@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 public class MinioStorageAdapter implements StorageAdapter {
 
 	static final String PUBLIC_BUCKET = "mediq-public";
+	static final String PRIVATE_BUCKET = "mediq-private";
 
 	private final MinioClient minioClient;
 	private final String publicBaseUrl;
@@ -75,15 +76,26 @@ public class MinioStorageAdapter implements StorageAdapter {
 		if (keys == null || keys.isEmpty()) {
 			return;
 		}
+		for (String key : keys) {
+			removeObject(PUBLIC_BUCKET, key);
+		}
+	}
+
+	/** Removes one object from the private bucket; absent keys succeed idempotently in MinIO (BR-33). */
+	@Override
+	public void deletePrivateObject(String key) {
+		removeObject(PRIVATE_BUCKET, key);
+	}
+
+	private void removeObject(String bucket, String key) {
+		if (key == null || key.isBlank()) {
+			return;
+		}
 		try {
-			for (String key : keys) {
-				if (key != null && !key.isBlank()) {
-					minioClient.removeObject(RemoveObjectArgs.builder().bucket(PUBLIC_BUCKET).object(key).build());
-				}
-			}
+			minioClient.removeObject(RemoveObjectArgs.builder().bucket(bucket).object(key).build());
 		}
 		catch (Exception ex) {
-			throw new StorageException("Could not delete public objects " + keys, ex);
+			throw new StorageException("Could not delete object " + key + " from bucket " + bucket, ex);
 		}
 	}
 

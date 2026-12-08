@@ -17,6 +17,9 @@ public interface StorageAdapter {
 	/** Removes the specified public object keys; missing objects are treated as already deleted. */
 	void deletePublicObjects(Collection<String> keys);
 
+	/** Removes one object from the private bucket; missing objects are treated as already deleted (BR-33). */
+	void deletePrivateObject(String key);
+
 	/** Absolute URL of a public object, served through the media gateway (never the MinIO address, NFR-04.12). */
 	String publicUrl(String key);
 
