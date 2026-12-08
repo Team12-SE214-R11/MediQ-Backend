@@ -15,9 +15,6 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 
 	Optional<Image> findByIdAndUploaderIdAndStatus(UUID id, UUID uploaderId, Image.Status status);
 
-	@Query(value = "select gen_random_uuid()", nativeQuery = true)
-	UUID allocateId();
-
 	@Modifying
 	@Query(value = """
 			insert into images (id, uploader_id, original_key, display_key, thumbnail_key, mime_type, size_bytes)

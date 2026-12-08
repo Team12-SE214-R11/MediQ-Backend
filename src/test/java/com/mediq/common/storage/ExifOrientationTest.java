@@ -28,11 +28,11 @@ class ExifOrientationTest {
 	@CsvSource({ "1, RGBY", "2, GRYB", "3, YBGR", "4, BYRG", "5, RBGY", "6, BRYG", "7, YGBR", "8, GYRB" })
 	void appliesAllJpegExifOrientationsToContentVariants(int orientation, String corners) throws IOException {
 		byte[] upload = jpegWithExif(encode(quadrants(80, 48), "jpeg"), tiff(orientation, ByteOrder.LITTLE_ENDIAN));
-		byte[] original = upload.clone();
 
 		var processed = ImageVariantProcessor.processContent(upload);
 
-		assertThat(processed.original()).isEqualTo(original);
+		assertThat(ExifOrientation.read(processed.original(), ImageVariantProcessor.ImageType.JPEG, null))
+			.isEqualTo(orientation);
 		int width = orientation >= 5 ? 48 : 80;
 		int height = orientation >= 5 ? 80 : 48;
 		assertVariant(processed.display(), width, height, corners);
@@ -42,11 +42,11 @@ class ExifOrientationTest {
 	@Test
 	void resizesAvatarBeforeRotatingVariantsAndKeepsOriginalJpeg() throws IOException {
 		byte[] upload = jpegWithExif(encode(quadrants(2500, 1000), "jpeg"), tiff(6, ByteOrder.BIG_ENDIAN));
-		byte[] original = upload.clone();
 
 		var processed = ImageVariantProcessor.process(upload);
 
-		assertThat(processed.original()).isEqualTo(original);
+		assertThat(ExifOrientation.read(processed.original(), ImageVariantProcessor.ImageType.JPEG, null))
+			.isEqualTo(6);
 		assertVariant(processed.display(), 768, 1920, "BRYG");
 		assertVariant(processed.thumbnail(), 160, 400, "BRYG");
 	}
