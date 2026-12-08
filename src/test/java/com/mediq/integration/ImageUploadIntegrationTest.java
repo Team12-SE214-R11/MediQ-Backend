@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import javax.imageio.ImageIO;
 
@@ -31,6 +32,8 @@ import com.mediq.content.entity.Image;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +43,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
 
 @SpringBootTest
@@ -75,7 +79,7 @@ class ImageUploadIntegrationTest {
 			.andExpect(status().isCreated()).andReturn().getResponse().getContentAsByteArray();
 		ImageInfo info = json.readValue(response, ImageInfo.class);
 		UUID imageId = info.imageId();
-		String prefix = "content/" + imageId + "/";
+		String prefix = imagePrefix(imageId);
 		String publicPath = "/media/" + prefix + "original.png";
 		URI preview = URI.create(info.originalUrl());
 		UUID questionId = UUID.randomUUID();
@@ -100,8 +104,7 @@ class ImageUploadIntegrationTest {
 				.andExpect(status().isOk()).andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
 				.andExpect(content().bytes(original));
 
-			sql.update("insert into questions (id, author_id, title, body) values (?, ?, 'Question', 'Body')",
-					questionId, uploader);
+			insertRoot(Image.OwnerType.QUESTION, questionId, uploader);
 			assertThatThrownBy(() -> transactions.executeWithoutResult(status ->
 					processing.claimPending(otherMember, Image.OwnerType.QUESTION, questionId, List.of(imageId))))
 				.isInstanceOf(AppException.class);
@@ -110,14 +113,115 @@ class ImageUploadIntegrationTest {
 			mvc.perform(get(preview).header(HttpHeaders.AUTHORIZATION, uploaderAuth)).andExpect(status().isNotFound());
 			mvc.perform(get(publicPath)).andExpect(status().isOk()).andExpect(content().bytes(original));
 			mvc.perform(head(publicPath)).andExpect(status().isOk()).andExpect(content().bytes(new byte[0]));
-			sql.update("""
-					update questions set status = 'DELETED', deleted_at = now(), delete_reason = 'USER_DELETED'
-					where id = ?
-					""", questionId);
+			softDeleteContent(Image.OwnerType.QUESTION, questionId);
 			mvc.perform(get(publicPath)).andExpect(status().isNotFound());
 		}
 		finally {
 			storage.deletePublicPrefix(prefix);
+		}
+	}
+
+	@Test
+	@Transactional
+	void servesConfirmedArticleImageUntilArticleIsDeleted() throws Exception {
+		UUID doctor = createMember(Role.VERIFIED_DOCTOR);
+		UUID article = UUID.randomUUID();
+		insertRoot(Image.OwnerType.ARTICLE, article, doctor);
+		UUID image = UUID.randomUUID();
+		byte[] original = png();
+		String prefix = imagePrefix(image);
+		String key = prefix + "original.png";
+		insertPendingImage(image, doctor, original.length);
+		processing.claimPending(doctor, Image.OwnerType.ARTICLE, article, List.of(image));
+
+		try {
+			storage.putPublic(key, original, "image/png");
+			mvc.perform(get("/media/" + key)).andExpect(status().isOk()).andExpect(content().bytes(original));
+
+			softDeleteContent(Image.OwnerType.ARTICLE, article);
+			mvc.perform(get("/media/" + key)).andExpect(status().isNotFound());
+		}
+		finally {
+			storage.deletePublicPrefix(prefix);
+		}
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = Image.OwnerType.class, names = { "QUESTION", "ARTICLE" })
+	@Transactional
+	void servesConfirmedCommentImagesUntilCommentOrRootIsDeleted(Image.OwnerType rootType) throws Exception {
+		UUID author = createMember(rootType == Image.OwnerType.ARTICLE ? Role.VERIFIED_DOCTOR : Role.NORMAL_USER);
+		UUID root = UUID.randomUUID();
+		insertRoot(rootType, root, author);
+		UUID firstComment = createComment(rootType, root, author);
+		UUID secondComment = createComment(rootType, root, author);
+		UUID firstImage = UUID.randomUUID();
+		UUID secondImage = UUID.randomUUID();
+		byte[] original = png();
+		String firstPrefix = imagePrefix(firstImage);
+		String secondPrefix = imagePrefix(secondImage);
+		String firstKey = firstPrefix + "original.png";
+		String secondKey = secondPrefix + "original.png";
+		insertPendingImage(firstImage, author, original.length);
+		insertPendingImage(secondImage, author, original.length);
+		processing.claimPending(author, Image.OwnerType.COMMENT, firstComment, List.of(firstImage));
+		processing.claimPending(author, Image.OwnerType.COMMENT, secondComment, List.of(secondImage));
+
+		try {
+			storage.putPublic(firstKey, original, "image/png");
+			storage.putPublic(secondKey, original, "image/png");
+			mvc.perform(get("/media/" + firstKey)).andExpect(status().isOk()).andExpect(content().bytes(original));
+			mvc.perform(get("/media/" + secondKey)).andExpect(status().isOk()).andExpect(content().bytes(original));
+
+			softDeleteContent(Image.OwnerType.COMMENT, firstComment);
+			mvc.perform(get("/media/" + firstKey)).andExpect(status().isNotFound());
+			mvc.perform(get("/media/" + secondKey)).andExpect(status().isOk());
+
+			softDeleteContent(rootType, root);
+			mvc.perform(get("/media/" + secondKey)).andExpect(status().isNotFound());
+		}
+		finally {
+			try {
+				storage.deletePublicPrefix(firstPrefix);
+			}
+			finally {
+				storage.deletePublicPrefix(secondPrefix);
+			}
+		}
+	}
+
+	@Test
+	void rollsBackEarlierClaimAndContentInsertWhenLaterImageIsInvalid() {
+		UUID uploader = createMember();
+		List<UUID> claimIds = Stream.of(UUID.randomUUID(), UUID.randomUUID()).sorted().toList();
+		// The first ID is confirmed before the missing second ID fails.
+		UUID pendingId = claimIds.getFirst();
+		UUID question = UUID.randomUUID();
+		try {
+			insertPendingImage(pendingId, uploader, 1);
+
+			assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+				insertRoot(Image.OwnerType.QUESTION, question, uploader);
+				processing.claimPending(uploader, Image.OwnerType.QUESTION, question, claimIds);
+			})).isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getErrors()).singleElement()
+				.satisfies(error -> {
+					assertThat(error.field()).isEqualTo("imageIds");
+					assertThat(error.code()).isEqualTo(FieldErrorCode.INVALID_IMAGE_ID);
+				}));
+
+			assertThat(images.findById(pendingId)).hasValueSatisfying(image -> {
+				assertThat(image.getStatus()).isEqualTo(Image.Status.PENDING);
+				assertThat(image.getOwnerType()).isNull();
+				assertThat(image.getOwnerId()).isNull();
+			});
+			assertThat(sql.queryForObject("select count(*) from questions where id = ?", Long.class, question)).isZero();
+		}
+		finally {
+			transactions.executeWithoutResult(status -> {
+				softDeleteContent(Image.OwnerType.QUESTION, question);
+				sql.update("update accounts set status = 'DELETED' where id = ?", uploader);
+				sql.update("delete from images where id = ? and status = 'ORPHANED'", pendingId);
+			});
 		}
 	}
 
@@ -143,10 +247,10 @@ class ImageUploadIntegrationTest {
 			}
 			finally {
 				if (firstId != null) {
-					storage.deletePublicPrefix("content/" + firstId + "/");
+					storage.deletePublicPrefix(imagePrefix(firstId));
 				}
 				if (secondId != null) {
-					storage.deletePublicPrefix("content/" + secondId + "/");
+					storage.deletePublicPrefix(imagePrefix(secondId));
 				}
 			}
 		}
@@ -169,12 +273,59 @@ class ImageUploadIntegrationTest {
 	}
 
 	private UUID createMember() {
+		return createMember(Role.NORMAL_USER);
+	}
+
+	private UUID createMember(Role role) {
 		UUID member = UUID.randomUUID();
 		sql.update("""
-				insert into accounts (id, email, username, display_name, password_hash, email_verified)
-				values (?, ?, ?, 'Media test user', 'unused-hash', true)
-				""", member, member + "@example.test", "media." + member);
+				insert into accounts (id, email, username, display_name, password_hash, email_verified, role)
+				values (?, ?, ?, 'Media test user', 'unused-hash', true, ?)
+				""", member, member + "@example.test", "media." + member, role.name());
 		return member;
+	}
+
+	private void insertPendingImage(UUID imageId, UUID uploaderId, int size) {
+		String prefix = imagePrefix(imageId);
+		sql.update("""
+				insert into images (id, uploader_id, original_key, display_key, thumbnail_key, mime_type, size_bytes)
+				values (?, ?, ?, ?, ?, 'image/png', ?)
+				""", imageId, uploaderId, prefix + "original.png", prefix + "display.png", prefix + "thumbnail.png",
+				size);
+	}
+
+	private void insertRoot(Image.OwnerType type, UUID id, UUID author) {
+		sql.update("insert into " + contentTable(type) + " (id, author_id, title, body) values (?, ?, 'Title', 'Body')",
+				id, author);
+	}
+
+	private UUID createComment(Image.OwnerType rootType, UUID rootId, UUID author) {
+		UUID id = UUID.randomUUID();
+		sql.update("""
+				insert into comments (id, author_id, question_id, article_id, content)
+				values (?, ?, ?, ?, 'Comment')
+				""", id, author, rootType == Image.OwnerType.QUESTION ? rootId : null,
+				rootType == Image.OwnerType.ARTICLE ? rootId : null);
+		return id;
+	}
+
+	private void softDeleteContent(Image.OwnerType type, UUID id) {
+		sql.update("""
+				update %s set status = 'DELETED', deleted_at = now(), delete_reason = 'USER_DELETED'
+				where id = ? and deleted_at is null
+				""".formatted(contentTable(type)), id);
+	}
+
+	private static String contentTable(Image.OwnerType type) {
+		return switch (type) {
+			case QUESTION -> "questions";
+			case ARTICLE -> "articles";
+			case COMMENT -> "comments";
+		};
+	}
+
+	private static String imagePrefix(UUID imageId) {
+		return "content/" + imageId + "/";
 	}
 
 	private String bearer(UUID member) {

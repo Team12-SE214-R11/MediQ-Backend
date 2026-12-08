@@ -1,6 +1,5 @@
 package com.mediq.common.storage;
 
-import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -8,7 +7,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.util.Iterator;
+import java.util.concurrent.Semaphore;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
@@ -27,7 +28,8 @@ import com.twelvemonkeys.imageio.plugins.webp.WebPImageReaderSpi;
  * side at most 1920 px) and {@code thumbnail} (at most 400 px), both keeping the aspect ratio.
  *
  * <p>The file type comes from the magic bytes, never from the file name or the declared Content-Type (NFR-04.11).
- * Avatar variants are JPEG with transparency flattened onto white. Content variants keep the input format.
+ * Variants apply EXIF orientation. Avatar variants are JPEG with transparency flattened onto white. Content variants
+ * keep the input format.
  */
 public final class ImageVariantProcessor {
 
@@ -39,6 +41,8 @@ public final class ImageVariantProcessor {
 
 	private static final float JPEG_QUALITY = 0.85f;
 	private static final String FIELD = "file";
+	// One decoded full-size raster at a time, shared by content and avatar uploads.
+	private static final Semaphore PROCESSING_SLOT = new Semaphore(1, true);
 
 	/** Formats accepted for upload, detected from the leading bytes. */
 	public enum ImageType {
@@ -75,18 +79,34 @@ public final class ImageVariantProcessor {
 	 *         UNSUPPORTED_FILE_TYPE
 	 */
 	public static ProcessedImage process(byte[] content) {
-		ImageType type = requireType(content, "Vui lòng chọn ảnh đại diện.");
-		BufferedImage image = flatten(decode(content, type));
-		return new ProcessedImage(type, content, encodeJpeg(fit(image, DISPLAY_MAX_SIDE)),
-				encodeJpeg(fit(image, THUMBNAIL_MAX_SIDE)));
+		return process(content, true, "Vui lòng chọn ảnh đại diện.");
 	}
 
 	/** Produces content variants without changing the format or enlarging the source image. */
 	public static ProcessedImage processContent(byte[] content) {
-		ImageType type = requireType(content, "Vui lòng chọn ảnh.");
-		BufferedImage image = decode(content, type);
-		return new ProcessedImage(type, content, encode(fit(image, DISPLAY_MAX_SIDE), type),
-				encode(fit(image, THUMBNAIL_MAX_SIDE), type));
+		return process(content, false, "Vui lòng chọn ảnh.");
+	}
+
+	private static ProcessedImage process(byte[] content, boolean avatar, String missingMessage) {
+		ImageType type = requireType(content, missingMessage);
+		ByteBuffer containerExif = StaticImageFormat.requireNotAnimated(content, type);
+		int orientation = ExifOrientation.read(content, type, containerExif);
+		PROCESSING_SLOT.acquireUninterruptibly();
+		try {
+			BufferedImage image = decode(content, type);
+			ImageType variantType = avatar ? ImageType.JPEG : type;
+			return new ProcessedImage(type, content, variant(image, DISPLAY_MAX_SIDE, orientation, variantType),
+					variant(image, THUMBNAIL_MAX_SIDE, orientation, variantType));
+		}
+		finally {
+			PROCESSING_SLOT.release();
+		}
+	}
+
+	private static byte[] variant(BufferedImage source, int maxSide, int orientation, ImageType type) {
+		// The longest side is unchanged by rotation. Resize first so orientation never copies the full source raster.
+		BufferedImage resized = fit(source, maxSide);
+		return encode(ExifOrientation.apply(resized, orientation, type == ImageType.JPEG), type);
 	}
 
 	private static ImageType requireType(byte[] content, String missingMessage) {
@@ -193,20 +213,6 @@ public final class ImageVariantProcessor {
 			current = scale(current, current.getWidth() / 2, current.getHeight() / 2, imageType);
 		}
 		return scale(current, targetWidth, targetHeight, imageType);
-	}
-
-	private static BufferedImage flatten(BufferedImage source) {
-		BufferedImage rgb = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
-		Graphics2D graphics = rgb.createGraphics();
-		try {
-			graphics.setColor(Color.WHITE);
-			graphics.fillRect(0, 0, rgb.getWidth(), rgb.getHeight());
-			graphics.drawImage(source, 0, 0, null);
-		}
-		finally {
-			graphics.dispose();
-		}
-		return rgb;
 	}
 
 	private static BufferedImage scale(BufferedImage source, int width, int height, int imageType) {
