@@ -1,6 +1,7 @@
 package com.mediq.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.sql.Timestamp;
@@ -23,6 +24,7 @@ import com.mediq.job.EmailOutboxRetryJob;
 import com.mediq.job.JobName;
 import com.mediq.job.JobRunRepository;
 import com.mediq.job.JobRunStatus;
+import com.mediq.job.LicenseFilePurgeJob;
 import com.mediq.job.OrphanImageCleanupJob;
 import com.mediq.job.entity.JobRun;
 import com.mediq.user.AccountRepository;
@@ -37,16 +39,20 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
- * Verifies {@code ORPHAN_IMAGE_CLEANUP}, {@code ACCOUNT_AUTO_UNSUSPEND}, {@code EMAIL_OUTBOX_RETRY}, and
- * {@code job_runs} recording against real PostgreSQL and Redis.
+ * Verifies {@code ORPHAN_IMAGE_CLEANUP}, {@code LICENSE_FILE_PURGE}, {@code ACCOUNT_AUTO_UNSUSPEND},
+ * {@code EMAIL_OUTBOX_RETRY}, and {@code job_runs} recording against real PostgreSQL and Redis.
  */
 @SpringBootTest(properties = "mediq.scheduling.enabled=false")
 class ScheduledJobsIntegrationTest {
 
 	@Autowired
 	private OrphanImageCleanupJob orphanImageCleanupJob;
+
+	@Autowired
+	private LicenseFilePurgeJob licenseFilePurgeJob;
 
 	@Autowired
 	private AccountAutoUnsuspendJob accountAutoUnsuspendJob;
@@ -75,12 +81,16 @@ class ScheduledJobsIntegrationTest {
 	@Autowired
 	private StringRedisTemplate redisTemplate;
 
+	@Autowired
+	private TransactionOperations transactionOperations;
+
 	@MockitoBean
 	private StorageAdapter storageAdapter;
 
 	private final List<UUID> createdAccountIds = new ArrayList<>();
 	private final List<UUID> createdImageIds = new ArrayList<>();
 	private final List<UUID> createdOutboxIds = new ArrayList<>();
+	private final List<UUID> createdVerificationIds = new ArrayList<>();
 	private final List<String> createdRedisKeys = new ArrayList<>();
 
 	@BeforeEach
@@ -99,6 +109,15 @@ class ScheduledJobsIntegrationTest {
 				jdbcTemplate.update("DELETE FROM email_outbox WHERE id = ?", id);
 			}
 			createdOutboxIds.clear();
+		}
+		if (!createdVerificationIds.isEmpty()) {
+			transactionOperations.executeWithoutResult(status -> {
+				for (UUID id : createdVerificationIds) {
+					jdbcTemplate.update("DELETE FROM license_files WHERE verification_id = ?", id);
+					jdbcTemplate.update("DELETE FROM doctor_verifications WHERE id = ?", id);
+				}
+			});
+			createdVerificationIds.clear();
 		}
 		if (!createdImageIds.isEmpty()) {
 			jdbcTemplate.execute("ALTER TABLE images DISABLE TRIGGER trg_images_lifecycle");
@@ -218,6 +237,72 @@ class ScheduledJobsIntegrationTest {
 		assertThat(runs).isNotEmpty();
 		assertThat(runs.get(0).getStatus()).isEqualTo(JobRunStatus.SUCCESS);
 		assertThat(runs.get(0).getProcessedCount()).isGreaterThanOrEqualTo(2);
+	}
+
+	@Test
+	void licenseFilePurgeClaimsDeletesPrivateObjectsClearsFilenameAndLogsJobRun() {
+		Account dueAccount = createActiveAccount();
+		Account recentAccount = createActiveAccount();
+		Instant now = Instant.now();
+
+		UUID dueVerificationId = UUID.randomUUID();
+		UUID recentVerificationId = UUID.randomUUID();
+		UUID dueFileId = UUID.randomUUID();
+		UUID recentFileId = UUID.randomUUID();
+		String dueKey = "licenses/" + dueVerificationId + "/due-cert.png";
+		String recentKey = "licenses/" + recentVerificationId + "/recent-cert.png";
+
+		transactionOperations.executeWithoutResult(status -> {
+			insertVerificationWithFile(dueVerificationId, dueAccount.getId(), now.minus(Duration.ofDays(31)), dueFileId,
+					dueKey, "nguyen-van-a-license.png");
+			insertVerificationWithFile(recentVerificationId, recentAccount.getId(), now.minus(Duration.ofDays(5)),
+					recentFileId, recentKey, "tran-thi-b-license.png");
+		});
+		createdVerificationIds.add(dueVerificationId);
+		createdVerificationIds.add(recentVerificationId);
+
+		licenseFilePurgeJob.run();
+
+		verify(storageAdapter).deletePrivateObject(dueKey);
+		verify(storageAdapter, never()).deletePrivateObject(recentKey);
+
+		Timestamp purgeStartedAt = jdbcTemplate.queryForObject(
+				"SELECT license_files_purge_started_at FROM doctor_verifications WHERE id = ?", Timestamp.class,
+				dueVerificationId);
+		assertThat(purgeStartedAt).isNotNull();
+
+		Map<String, Object> dueFileRow = jdbcTemplate.queryForMap(
+				"SELECT purged_at, original_filename FROM license_files WHERE id = ?", dueFileId);
+		assertThat(dueFileRow.get("purged_at")).isNotNull();
+		assertThat(dueFileRow.get("original_filename")).isNull();
+
+		Map<String, Object> recentFileRow = jdbcTemplate.queryForMap(
+				"SELECT purged_at, original_filename FROM license_files WHERE id = ?", recentFileId);
+		assertThat(recentFileRow.get("purged_at")).isNull();
+		assertThat(recentFileRow.get("original_filename")).isEqualTo("tran-thi-b-license.png");
+
+		List<JobRun> runs = jobRunRepository.findTop20ByJobNameOrderByStartedAtDesc(JobName.LICENSE_FILE_PURGE);
+		assertThat(runs).isNotEmpty();
+		assertThat(runs.get(0).getStatus()).isEqualTo(JobRunStatus.SUCCESS);
+		assertThat(runs.get(0).getProcessedCount()).isGreaterThanOrEqualTo(1);
+	}
+
+	private void insertVerificationWithFile(UUID verificationId, UUID accountId, Instant decidedAt, UUID fileId,
+			String objectKey, String originalFilename) {
+		Timestamp decidedTs = Timestamp.from(decidedAt);
+		Timestamp submittedTs = Timestamp.from(decidedAt.minus(Duration.ofDays(1)));
+		jdbcTemplate.update("""
+				INSERT INTO doctor_verifications (
+				    id, account_id, type, status, license_number, specialty, professional_title,
+				    workplace, practice_start_year, consented_at, consent_version, rejection_reason,
+				    submitted_at, decided_at
+				) VALUES (?, ?, 'NEW', 'REJECTED', 'BYT-12345', 'Cardiology', 'MD', 'Cho Ray', 2015, ?, 'v1',
+				    'Blurry document', ?, ?)
+				""", verificationId, accountId, submittedTs, submittedTs, decidedTs);
+		jdbcTemplate.update("""
+				INSERT INTO license_files (id, verification_id, object_key, original_filename, mime_type, size_bytes)
+				VALUES (?, ?, ?, ?, 'image/png', 1024)
+				""", fileId, verificationId, objectKey, originalFilename);
 	}
 
 	private Account createActiveAccount() {
