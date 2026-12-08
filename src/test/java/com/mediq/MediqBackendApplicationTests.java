@@ -2,17 +2,20 @@ package com.mediq;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.minio.MinioClient;
-import io.minio.PutObjectArgs;
-import io.minio.RemoveObjectArgs;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.UUID;
+
+import com.mediq.common.storage.StorageAdapter;
+import io.minio.MinioClient;
+import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,20 +27,37 @@ class MediqBackendApplicationTests {
 	@Autowired
 	private MinioClient minioClient;
 
+	@Autowired
+	private StorageAdapter storage;
+
 	@Value("${minio.endpoint}")
 	private String minioEndpoint;
 
 	@Test
-	void initializesMinioBucketsWithPublicReadOnlyAccess() throws Exception {
+	void allowsAnonymousAvatarReadsAndRequiresCredentialsForContentAndLicenses() throws Exception {
 		try (HttpClient http = HttpClient.newHttpClient()) {
-			checkAnonymousAccess(http, "mediq-public", 200);
-			checkAnonymousAccess(http, "mediq-private", 403);
+			checkAnonymousAccess(http, "mediq-public", "avatars", 200);
+			checkAnonymousAccess(http, "mediq-public", "content", 403);
+			checkAnonymousAccess(http, "mediq-private", "licenses", 403);
 		}
 	}
 
-	private void checkAnonymousAccess(HttpClient http, String bucket, int expectedReadStatus)
+	@Test
+	void readsContentWithBackendStorageCredentials() throws Exception {
+		String prefix = "content/" + UUID.randomUUID() + "/";
+		String key = prefix + "original.png";
+		byte[] data = {1, 2, 3};
+		storage.putPublic(key, data, "image/png");
+		try (InputStream stream = storage.openPublic(key)) {
+			assertThat(stream.readAllBytes()).isEqualTo(data);
+		} finally {
+			storage.deletePublicPrefix(prefix);
+		}
+	}
+
+	private void checkAnonymousAccess(HttpClient http, String bucket, String prefix, int expectedReadStatus)
 			throws Exception {
-		String key = "startup-test/" + UUID.randomUUID();
+		String key = prefix + "/" + UUID.randomUUID() + "/original.png";
 		URI uri = URI.create(minioEndpoint).resolve("/" + bucket + "/" + key);
 		byte[] data = {1};
 		minioClient.putObject(PutObjectArgs.builder()
@@ -47,6 +67,7 @@ class MediqBackendApplicationTests {
 				.build());
 		try {
 			assertThat(send(http, uri, "GET", HttpRequest.BodyPublishers.noBody())).isEqualTo(expectedReadStatus);
+			assertThat(send(http, uri, "HEAD", HttpRequest.BodyPublishers.noBody())).isEqualTo(expectedReadStatus);
 			assertThat(send(http, uri, "PUT", HttpRequest.BodyPublishers.ofByteArray(data))).isEqualTo(403);
 			assertThat(send(http, uri, "DELETE", HttpRequest.BodyPublishers.noBody())).isEqualTo(403);
 		} finally {

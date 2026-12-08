@@ -95,6 +95,13 @@
 			<artifactId>imageio-webp</artifactId>
 			<version>3.12.0</version>
 		</dependency>
+		<!-- The TwelveMonkeys WebP plugin is read-only. Content variants also need a writer. -->
+		<dependency>
+			<groupId>com.github.usefulness</groupId>
+			<artifactId>webp-imageio</artifactId>
+			<version>0.11.0</version>
+			<scope>runtime</scope>
+		</dependency>
 		<dependency>
 			<groupId>com.webauthn4j</groupId>
 			<artifactId>webauthn4j-core</artifactId>
