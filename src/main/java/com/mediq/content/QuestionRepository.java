@@ -1,0 +1,105 @@
+package com.mediq.content;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.mediq.content.entity.Question;
+import jakarta.persistence.LockModeType;
+
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface QuestionRepository extends JpaRepository<Question, UUID> {
+
+	Optional<Question> findByIdAndDeletedAtIsNull(UUID id);
+
+	/** Serialises concurrent edits of one question, so revision numbers stay gapless. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select q from Question q where q.id = :id and q.deletedAt is null")
+	Optional<Question> lockActiveById(@Param("id") UUID id);
+
+	@Query("""
+			select q from Question q
+			where q.deletedAt is null
+			order by q.createdAt desc, q.id desc
+			""")
+	List<Question> findFeed(Limit limit);
+
+	@Query("""
+			select q from Question q
+			where q.deletedAt is null
+			  and (q.createdAt, q.id) < (:createdAt, :id)
+			order by q.createdAt desc, q.id desc
+			""")
+	List<Question> findFeedAfter(@Param("createdAt") Instant createdAt, @Param("id") UUID id, Limit limit);
+
+	@Query("""
+			select q from Question q
+			where q.deletedAt is null
+			  and exists (select 1 from QuestionTag qt where qt.id.questionId = q.id and qt.id.tagId = :tagId)
+			order by q.createdAt desc, q.id desc
+			""")
+	List<Question> findFeedByTag(@Param("tagId") UUID tagId, Limit limit);
+
+	@Query("""
+			select q from Question q
+			where q.deletedAt is null
+			  and exists (select 1 from QuestionTag qt where qt.id.questionId = q.id and qt.id.tagId = :tagId)
+			  and (q.createdAt, q.id) < (:createdAt, :id)
+			order by q.createdAt desc, q.id desc
+			""")
+	List<Question> findFeedByTagAfter(@Param("tagId") UUID tagId, @Param("createdAt") Instant createdAt,
+			@Param("id") UUID id, Limit limit);
+
+	/**
+	 * Writes the text columns even when the values did not change, so the {@code updated_at} trigger fires for every
+	 * saved edit (the trigger watches the columns in the SET list). Native on purpose: the entity maps both columns as
+	 * not updatable. The persistence context is cleared; reload the row afterwards.
+	 */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query(value = "update questions set title = :title, body = :body where id = :id and deleted_at is null",
+			nativeQuery = true)
+	int saveText(@Param("id") UUID id, @Param("title") String title, @Param("body") String body);
+
+	/**
+	 * Vietnamese full-text search without diacritics (REQ-SOC-018) over titles, bodies, tag names: the generated
+	 * {@code search_vector} and the query both pass through {@code fn_unaccent_immutable}, and the title, tag names
+	 * and author names match partially through the trigram indexes. A hit that only matches a tag or an author still
+	 * ranks above zero. {@code likeText} is {@code q} with LIKE wildcards escaped by {@code !}.
+	 */
+	@Query(value = """
+			select q.id as id,
+			       cast(ts_rank(q.search_vector, websearch_to_tsquery('simple', fn_unaccent_immutable(:q)))
+			            + case when fn_unaccent_immutable(lower(q.title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!' then 0.1 else 0.05 end
+			            as double precision) as relevance
+			from questions q
+			where q.deleted_at is null
+			  and (q.search_vector @@ websearch_to_tsquery('simple', fn_unaccent_immutable(:q))
+			       or fn_unaccent_immutable(lower(q.title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+			       or exists (select 1 from question_tags ct join tags t on t.id = ct.tag_id
+			                   where ct.question_id = q.id and t.deleted_at is null
+			                     and fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'))
+			order by relevance desc, q.created_at desc, q.id desc
+			""",
+			countQuery = """
+			select count(*)
+			from questions q
+			where q.deleted_at is null
+			  and (q.search_vector @@ websearch_to_tsquery('simple', fn_unaccent_immutable(:q))
+			       or fn_unaccent_immutable(lower(q.title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+			       or exists (select 1 from question_tags ct join tags t on t.id = ct.tag_id
+			                   where ct.question_id = q.id and t.deleted_at is null
+			                     and fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'))
+			""",
+			nativeQuery = true)
+	Page<SearchRow> search(@Param("q") String q, @Param("likeText") String likeText, Pageable pageable);
+
+}
