@@ -46,7 +46,7 @@ public class ImageProcessingService {
 	public UUID upload(UUID uploaderId, byte[] content) {
 		checkQuota(uploaderId);
 		ProcessedImage image = ImageVariantProcessor.processContent(content);
-		UUID id = images.allocateId();
+		UUID id = UUID.randomUUID();
 		String prefix = CONTENT_PREFIX + id + "/";
 		String extension = "." + image.type().extension();
 		String mime = image.type().contentType();
@@ -70,7 +70,7 @@ public class ImageProcessingService {
 					throw new AppException(CommonErrorCode.ROLE_NOT_ALLOWED);
 				}
 				checkQuota(uploaderId);
-				images.insertPending(id, uploaderId, originalKey, displayKey, thumbnailKey, mime, content.length);
+				images.insertPending(id, uploaderId, originalKey, displayKey, thumbnailKey, mime, image.original().length);
 			});
 		}
 		catch (RuntimeException ex) {

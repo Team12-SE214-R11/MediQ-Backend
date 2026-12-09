@@ -2,7 +2,11 @@ package com.mediq.content;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.endsWith;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -33,15 +37,12 @@ class ImageProcessingServiceTest {
 	private final UserAccountService accounts = mock(UserAccountService.class);
 	private final StorageAdapter storage = mock(StorageAdapter.class);
 	private final UUID uploaderId = UUID.randomUUID();
-	private final UUID id = UUID.randomUUID();
-	private final String prefix = "content/" + id + "/";
 	private final ImageProcessingService service = new ImageProcessingService(images, accounts, storage,
 			TransactionOperations.withoutTransaction());
 	private byte[] original;
 
 	@BeforeEach
 	void setUp() throws IOException {
-		when(images.allocateId()).thenReturn(id);
 		ByteArrayOutputStream output = new ByteArrayOutputStream();
 		ImageIO.write(new BufferedImage(8, 4, BufferedImage.TYPE_INT_ARGB), "png", output);
 		original = output.toByteArray();
@@ -50,10 +51,10 @@ class ImageProcessingServiceTest {
 	@Test
 	void removesPartiallyUploadedObjectsWhenMinioFails() {
 		RuntimeException failure = new IllegalStateException("upload failed");
-		doThrow(failure).when(storage).putPublic(eq(prefix + "display.png"), any(byte[].class), eq("image/png"));
+		doThrow(failure).when(storage).putPublic(endsWith("/display.png"), any(byte[].class), eq("image/png"));
 
 		assertThatThrownBy(() -> service.upload(uploaderId, original)).isSameAs(failure);
-		verify(storage).deletePublicPrefix(prefix);
+		verify(storage).deletePublicPrefix(startsWith("content/"));
 		verify(accounts, never()).lockActiveOrSuspendedById(uploaderId);
 	}
 
@@ -62,13 +63,13 @@ class ImageProcessingServiceTest {
 		RuntimeException failure = new IllegalStateException("database connection lost");
 		when(accounts.lockActiveOrSuspendedById(uploaderId)).thenReturn(Optional.of(new AccountAuthView(uploaderId,
 				"media@example.test", "media-test", "Media Test", Role.NORMAL_USER, AccountStatus.ACTIVE, true, null, null)));
-		doThrow(failure).when(images).insertPending(id, uploaderId, prefix + "original.png", prefix + "display.png",
-				prefix + "thumbnail.png", "image/png", original.length);
-		when(images.existsById(id)).thenReturn(true);
+		doThrow(failure).when(images).insertPending(any(), eq(uploaderId), anyString(), anyString(), anyString(),
+				eq("image/png"), anyLong());
+		when(images.existsById(any())).thenReturn(true);
 
 		assertThatThrownBy(() -> service.upload(uploaderId, original)).isSameAs(failure);
-		verify(images).existsById(id);
-		verify(storage, never()).deletePublicPrefix(prefix);
+		verify(images).existsById(any());
+		verify(storage, never()).deletePublicPrefix(anyString());
 	}
 
 }

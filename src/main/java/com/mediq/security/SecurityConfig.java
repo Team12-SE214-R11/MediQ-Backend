@@ -11,6 +11,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.security.access.expression.method.DefaultMethodSecurityExpressionHandler;
+import org.springframework.security.access.expression.method.MethodSecurityExpressionHandler;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
@@ -77,6 +79,20 @@ public class SecurityConfig {
 	@Bean
 	PasswordEncoder passwordEncoder() {
 		return new BCryptPasswordEncoder(12);
+	}
+
+	/** Registers the ownership-aware permission evaluator across domain modules. */
+	@Bean
+	CustomPermissionEvaluator customPermissionEvaluator(ObjectProvider<OwnershipChecker> ownershipCheckers) {
+		return new CustomPermissionEvaluator(ownershipCheckers.stream().toList());
+	}
+
+	/** Binds {@link CustomPermissionEvaluator} into Spring Security {@code @PreAuthorize} expressions. */
+	@Bean
+	MethodSecurityExpressionHandler methodSecurityExpressionHandler(CustomPermissionEvaluator permissionEvaluator) {
+		DefaultMethodSecurityExpressionHandler handler = new DefaultMethodSecurityExpressionHandler();
+		handler.setPermissionEvaluator(permissionEvaluator);
+		return handler;
 	}
 
 	@Bean

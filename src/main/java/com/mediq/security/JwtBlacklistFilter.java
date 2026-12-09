@@ -1,6 +1,7 @@
 package com.mediq.security;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
@@ -30,6 +31,7 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 
 	private static final Logger log = LoggerFactory.getLogger(JwtBlacklistFilter.class);
 	private static final String ACTIVE_STATUS = "ACTIVE";
+	private static final Duration CACHE_MISS_TTL = Duration.ofSeconds(30);
 
 	private final TokenRevocationStore tokenRevocationStore;
 
@@ -98,19 +100,19 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 	}
 
 	private boolean isAccountRevoked(UUID accountId, Instant issuedAt) {
-		Optional<Instant> cachedRevokedAt = tokenRevocationStore.findAccountRevokedAt(accountId);
-		if (cachedRevokedAt.isPresent() && !issuedAt.isAfter(cachedRevokedAt.get())) {
-			return true;
-		}
-		Optional<AccountRevocationLookup.AccountAuthState> state = accountRevocationLookup.findAuthState(accountId);
-		if (state.isEmpty()) {
-			return true;
-		}
-		AccountRevocationLookup.AccountAuthState authState = state.get();
+		AccountRevocationLookup.AccountAuthState authState = tokenRevocationStore.findCachedAuthState(accountId)
+			.orElseGet(() -> loadAndCacheAuthState(accountId));
 		if (!authState.active()) {
 			return true;
 		}
 		return authState.tokenValidAfter() != null && !issuedAt.isAfter(authState.tokenValidAfter());
+	}
+
+	private AccountRevocationLookup.AccountAuthState loadAndCacheAuthState(UUID accountId) {
+		AccountRevocationLookup.AccountAuthState loaded = accountRevocationLookup.findAuthState(accountId)
+			.orElseGet(() -> new AccountRevocationLookup.AccountAuthState(false, null));
+		tokenRevocationStore.cacheAuthStateIfAbsent(accountId, loaded, CACHE_MISS_TTL);
+		return loaded;
 	}
 
 	private void reject(HttpServletResponse response, CommonErrorCode errorCode) throws IOException {

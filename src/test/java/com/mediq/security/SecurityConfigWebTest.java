@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -30,7 +31,12 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import java.util.Optional;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Verifies SecurityFilterChain public routes, RBAC enforcement, CORS and RFC-7807 security error responses. */
@@ -202,6 +208,46 @@ class SecurityConfigWebTest {
 			.andExpect(status().isOk());
 	}
 
+	@Test
+	void ownershipProbeEnforcesAuthRoleAndOwnershipErrorCodes() throws Exception {
+		UUID ownedId = OwnershipProbeConfig.OWNED_QUESTION_ID;
+		UUID missingId = UUID.randomUUID();
+		String ownerToken = issueToken(OwnershipProbeConfig.OWNER_ID, Role.NORMAL_USER);
+		String otherUserToken = issueToken(UUID.randomUUID(), Role.VERIFIED_DOCTOR);
+		String adminToken = issueToken(UUID.randomUUID(), Role.ADMIN);
+
+		mvc.perform(put("/api/v1/probe/questions/{id}", ownedId))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+
+		mvc.perform(put("/api/v1/probe/questions/{id}", ownedId)
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
+
+		mvc.perform(put("/api/v1/probe/questions/{id}", ownedId)
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + otherUserToken))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("NOT_OWNER"));
+
+		mvc.perform(put("/api/v1/probe/questions/{id}", missingId)
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+		mvc.perform(put("/api/v1/probe/questions/{id}", ownedId)
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+			.andExpect(status().isOk());
+	}
+
+	private String issueToken(UUID userId, Role role) {
+		Instant now = clock.instant();
+		JwtTokenProvider issuer = new JwtTokenProvider(jwtEncoder,
+				new JwtConfig().jwtDecoder(new JwtConfig().jwtSigningKey(securityProperties), clock),
+				securityProperties, Clock.fixed(now, ZoneOffset.UTC));
+		return issuer.issueAccessToken(userId, role, "ACTIVE").token();
+	}
+
 	@RestController
 	static class ProbeController {
 
@@ -255,6 +301,36 @@ class SecurityConfigWebTest {
 		@PreAuthorize("hasRole('ADMIN')")
 		String adminOnly() {
 			return "ok";
+		}
+
+		@PutMapping("/probe/questions/{id}")
+		@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR') and hasPermission(#id, 'Question', 'WRITE')")
+		String editQuestion(@PathVariable UUID id) {
+			return "ok";
+		}
+
+	}
+
+	@TestConfiguration
+	static class OwnershipProbeConfig {
+
+		static final UUID OWNER_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
+
+		static final UUID OWNED_QUESTION_ID = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+
+		@Bean
+		OwnershipChecker probeQuestionOwnershipChecker() {
+			return new OwnershipChecker() {
+				@Override
+				public boolean supports(String targetType) {
+					return "Question".equals(targetType);
+				}
+
+				@Override
+				public Optional<UUID> findOwnerId(UUID resourceId) {
+					return OWNED_QUESTION_ID.equals(resourceId) ? Optional.of(OWNER_ID) : Optional.empty();
+				}
+			};
 		}
 
 	}

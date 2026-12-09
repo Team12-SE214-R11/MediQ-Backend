@@ -8,8 +8,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
@@ -20,6 +23,7 @@ import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageOutputStream;
 
 import com.mediq.common.api.AppException;
+import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.FieldErrorCode;
 import com.twelvemonkeys.imageio.plugins.webp.WebPImageReaderSpi;
 
@@ -42,7 +46,9 @@ public final class ImageVariantProcessor {
 	private static final float JPEG_QUALITY = 0.85f;
 	private static final String FIELD = "file";
 	// One decoded full-size raster at a time, shared by content and avatar uploads.
-	private static final Semaphore PROCESSING_SLOT = new Semaphore(1, true);
+	static final Semaphore PROCESSING_SLOT = new Semaphore(1, true);
+	/** Stays well under the proxy's 60 s read timeout, so a waiting client gets an answer. */
+	private static final Duration MAX_WAIT = Duration.ofSeconds(30);
 
 	/** Formats accepted for upload, detected from the leading bytes. */
 	public enum ImageType {
@@ -67,7 +73,7 @@ public final class ImageVariantProcessor {
 
 	}
 
-	/** {@code type} is the upload's format and {@code original} is the upload unchanged. */
+	/** {@code type} is the upload's format and {@code original} is the upload without private metadata. */
 	public record ProcessedImage(ImageType type, byte[] original, byte[] display, byte[] thumbnail) {
 	}
 
@@ -91,16 +97,36 @@ public final class ImageVariantProcessor {
 		ImageType type = requireType(content, missingMessage);
 		ByteBuffer containerExif = StaticImageFormat.requireNotAnimated(content, type);
 		int orientation = ExifOrientation.read(content, type, containerExif);
-		PROCESSING_SLOT.acquireUninterruptibly();
+		acquireSlot(MAX_WAIT);
 		try {
 			BufferedImage image = decode(content, type);
 			ImageType variantType = avatar ? ImageType.JPEG : type;
-			return new ProcessedImage(type, content, variant(image, DISPLAY_MAX_SIDE, orientation, variantType),
-					variant(image, THUMBNAIL_MAX_SIDE, orientation, variantType));
+			byte[] display = variant(image, DISPLAY_MAX_SIDE, orientation, variantType);
+			byte[] thumbnail = variant(image, THUMBNAIL_MAX_SIDE, orientation, variantType);
+			// Everything after this reads the cleaned bytes, which end at the image's own end marker.
+			byte[] original = ImageMetadata.strip(content, type, orientation);
+			if (variantType == ImageType.PNG) {
+				display = ImageMetadata.copyPngColor(original, display);
+				thumbnail = ImageMetadata.copyPngColor(original, thumbnail);
+			}
+			return new ProcessedImage(type, original, display, thumbnail);
 		}
 		finally {
 			PROCESSING_SLOT.release();
 		}
+	}
+
+	/** 429 instead of an unbounded queue when other uploads keep the slot busy. */
+	static void acquireSlot(Duration maxWait) {
+		try {
+			if (PROCESSING_SLOT.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS)) {
+				return;
+			}
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
+		throw AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS, Map.of("retryAfterSeconds", 10));
 	}
 
 	private static byte[] variant(BufferedImage source, int maxSide, int orientation, ImageType type) {
