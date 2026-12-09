@@ -37,11 +37,12 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${SPRING_DATA_REDIS_PASSWORD:}
 
-  # Spring defaults to 1 MB per file; images are at most 10 MB (CI-05). Nginx allows 11 MB for the envelope.
+  # Spring defaults to 1 MB per file; images are at most 10 MB (CI-05). A doctor verification carries up to
+  # 5 evidence files (API-DV-01), so a request may reach 50 MB. Nginx allows 52 MB for the envelope.
   servlet:
     multipart:
       max-file-size: 10MB
-      max-request-size: 11MB
+      max-request-size: 52MB
 
   mail:
     host: ${SPRING_MAIL_HOST:localhost}
@@ -65,6 +66,9 @@ management:
         include: health
 
 mediq:
+  verification:
+    # Version of the profile-display consent text shown at submission (BR-31).
+    consent-version: ${MEDIQ_CONSENT_VERSION:v1.0}
   storage:
     # Where browsers reach the public bucket. Production: Nginx serves it under /media. Local without Nginx:
     # MEDIQ_MEDIA_BASE_URL=http://localhost:9000/mediq-public
