@@ -74,8 +74,7 @@ class AuthPasswordLifecycleIntegrationTest {
 	@AfterEach
 	void cleanUp() {
 		if (createdAccountId != null) {
-			redisTemplate.delete(java.util.List.of("mediq:revoked_account:" + createdAccountId,
-					"mediq:auth_state:" + createdAccountId));
+			redisTemplate.delete("mediq:token_valid_after:" + createdAccountId);
 			jdbcTemplate.update("DELETE FROM email_outbox WHERE account_id = ?", createdAccountId);
 			jdbcTemplate.update("DELETE FROM password_reset_tokens WHERE account_id = ?", createdAccountId);
 			jdbcTemplate.update("DELETE FROM refresh_tokens WHERE account_id = ?", createdAccountId);
@@ -146,8 +145,7 @@ class AuthPasswordLifecycleIntegrationTest {
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
 
-		redisTemplate.delete(java.util.List.of("mediq:revoked_account:" + account.getId(),
-				"mediq:auth_state:" + account.getId()));
+		redisTemplate.delete("mediq:token_valid_after:" + account.getId());
 		mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/auth/passkeys")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + activeAccessToken))
 			.andExpect(status().isUnauthorized())

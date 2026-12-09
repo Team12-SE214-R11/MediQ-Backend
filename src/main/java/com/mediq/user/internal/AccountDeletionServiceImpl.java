@@ -15,6 +15,7 @@ import com.mediq.common.mail.MailAdapter;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.security.PasswordConfirmationLimiter;
 import com.mediq.security.Role;
+import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.AccountDeletionParticipant;
 import com.mediq.user.AccountDeletionService;
@@ -39,7 +40,6 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 	private final TransactionOperations transactions;
 	private final List<AccountDeletionParticipant> participants;
 	private final TokenRevocationStore tokenRevocationStore;
-	private final AccountRevocationLookupImpl revocationLookup;
 	private final StorageAdapter storage;
 	private final MailAdapter mailAdapter;
 	private final EmailTemplateRenderer emailTemplateRenderer;
@@ -48,15 +48,14 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 
 	public AccountDeletionServiceImpl(AccountRepository accountRepository, PasswordEncoder passwordEncoder,
 			TransactionOperations transactions, List<AccountDeletionParticipant> participants,
-			TokenRevocationStore tokenRevocationStore, AccountRevocationLookupImpl revocationLookup,
-			StorageAdapter storage, MailAdapter mailAdapter, EmailTemplateRenderer emailTemplateRenderer,
+			TokenRevocationStore tokenRevocationStore, StorageAdapter storage, MailAdapter mailAdapter,
+			EmailTemplateRenderer emailTemplateRenderer,
 			PasswordConfirmationLimiter passwordConfirmationLimiter, Clock clock) {
 		this.accountRepository = accountRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.transactions = transactions;
 		this.participants = participants;
 		this.tokenRevocationStore = tokenRevocationStore;
-		this.revocationLookup = revocationLookup;
 		this.storage = storage;
 		this.mailAdapter = mailAdapter;
 		this.emailTemplateRenderer = emailTemplateRenderer;
@@ -113,12 +112,11 @@ public class AccountDeletionServiceImpl implements AccountDeletionService {
 
 	private void revokeAccessTokens(UUID accountId, Instant now) {
 		try {
-			tokenRevocationStore.revokeAccountTokens(accountId, now);
-			revocationLookup.evict(accountId);
+			tokenRevocationStore.cacheAuthState(accountId, new AccountAuthState(false, now));
 		}
 		catch (RuntimeException ex) {
 			// The account is DELETED, so the auth-state lookup rejects its tokens anyway once the cache expires.
-			log.warn("Could not revoke tokens in Redis for deleted account {}", accountId, ex);
+			log.warn("Could not update token_valid_after cache in Redis for deleted account {}", accountId, ex);
 		}
 	}
 

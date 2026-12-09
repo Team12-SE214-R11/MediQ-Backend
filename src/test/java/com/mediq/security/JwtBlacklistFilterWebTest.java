@@ -3,6 +3,8 @@ package com.mediq.security;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -69,6 +71,23 @@ class JwtBlacklistFilterWebTest {
 
 		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isOk());
+
+		verify(tokenRevocationStore).cacheAuthStateIfAbsent(userId,
+				new AccountRevocationLookup.AccountAuthState(true, null), java.time.Duration.ofSeconds(30));
+	}
+
+	@Test
+	void allowsCachedActiveAccountWithoutQueryingDb() throws Exception {
+		UUID userId = UUID.randomUUID();
+		JwtTokenProvider.IssuedAccessToken issued = jwtTokenProvider.issueAccessToken(userId, Role.NORMAL_USER,
+				"ACTIVE");
+		when(tokenRevocationStore.findCachedAuthState(userId))
+			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(true, null)));
+
+		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
+			.andExpect(status().isOk());
+
+		verifyNoInteractions(accountRevocationLookup);
 	}
 
 	@Test
@@ -89,11 +108,14 @@ class JwtBlacklistFilterWebTest {
 		UUID userId = UUID.randomUUID();
 		JwtTokenProvider.IssuedAccessToken issued = jwtTokenProvider.issueAccessToken(userId, Role.NORMAL_USER,
 				"ACTIVE");
-		when(tokenRevocationStore.findAccountRevokedAt(userId)).thenReturn(Optional.of(issued.issuedAt().plusSeconds(5)));
+		when(tokenRevocationStore.findCachedAuthState(userId))
+			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(true, issued.issuedAt().plusSeconds(5))));
 
 		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+
+		verifyNoInteractions(accountRevocationLookup);
 	}
 
 	@Test
@@ -117,7 +139,8 @@ class JwtBlacklistFilterWebTest {
 				new JwtConfig().jwtDecoder(new JwtConfig().jwtSigningKey(securityProperties), clock),
 				securityProperties, Clock.fixed(now, ZoneOffset.UTC));
 		JwtTokenProvider.IssuedAccessToken issued = tokenIssuer.issueAccessToken(userId, Role.NORMAL_USER, "ACTIVE");
-		when(tokenRevocationStore.findAccountRevokedAt(userId)).thenReturn(Optional.of(now.minusSeconds(2)));
+		when(tokenRevocationStore.findCachedAuthState(userId))
+			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(true, now.minusSeconds(2))));
 
 		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isOk());

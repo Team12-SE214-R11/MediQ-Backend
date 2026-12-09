@@ -7,9 +7,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.security.Role;
+import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountRepository;
+import com.mediq.user.AccountStatus;
 import com.mediq.user.UserAccountService;
 import com.mediq.user.entity.Account;
 import org.hibernate.exception.ConstraintViolationException;
@@ -32,19 +34,17 @@ public class UserAccountServiceImpl implements UserAccountService {
 	private final AccountRepository accountRepository;
 	private final Clock clock;
 	private final TokenRevocationStore tokenRevocationStore;
-	private final AccountRevocationLookupImpl revocationLookup;
 
 	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock) {
-		this(accountRepository, clock, null, null);
+		this(accountRepository, clock, null);
 	}
 
 	@Autowired
 	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock,
-			TokenRevocationStore tokenRevocationStore, AccountRevocationLookupImpl revocationLookup) {
+			TokenRevocationStore tokenRevocationStore) {
 		this.accountRepository = accountRepository;
 		this.clock = clock;
 		this.tokenRevocationStore = tokenRevocationStore;
-		this.revocationLookup = revocationLookup;
 	}
 
 	/** Checks active email uniqueness while ignoring soft-deleted accounts. */
@@ -159,7 +159,7 @@ public class UserAccountServiceImpl implements UserAccountService {
 		account.updatePasswordHash(newPasswordHash, now, clearLoginFailures, revokeAccessTokens);
 		accountRepository.save(account);
 		if (revokeAccessTokens) {
-			revokeInRedisAndEvictCache(accountId, now);
+			overwriteAuthStateCache(accountId, new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE, now));
 		}
 	}
 
@@ -172,15 +172,12 @@ public class UserAccountServiceImpl implements UserAccountService {
 		Instant now = clock.instant();
 		account.suspend(suspendedUntil, reason, now);
 		accountRepository.save(account);
-		revokeInRedisAndEvictCache(accountId, now);
+		overwriteAuthStateCache(accountId, new AccountAuthState(false, now));
 	}
 
-	private void revokeInRedisAndEvictCache(UUID accountId, Instant now) {
+	private void overwriteAuthStateCache(UUID accountId, AccountAuthState authState) {
 		if (tokenRevocationStore != null) {
-			tokenRevocationStore.revokeAccountTokens(accountId, now);
-		}
-		if (revocationLookup != null) {
-			revocationLookup.evict(accountId);
+			tokenRevocationStore.cacheAuthState(accountId, authState);
 		}
 	}
 
