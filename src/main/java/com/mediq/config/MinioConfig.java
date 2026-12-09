@@ -34,7 +34,7 @@ public class MinioConfig {
 
 		private static final String PUBLIC_BUCKET = "mediq-public";
 		private static final String PRIVATE_BUCKET = "mediq-private";
-		private static final String PUBLIC_READ_POLICY = """
+		private static final String AVATAR_READ_POLICY = """
 				{
 				  "Version": "2012-10-17",
 				  "Statement": [
@@ -42,7 +42,7 @@ public class MinioConfig {
 				      "Effect": "Allow",
 				      "Principal": "*",
 				      "Action": "s3:GetObject",
-				      "Resource": "arn:aws:s3:::%s/*"
+				      "Resource": "arn:aws:s3:::%s/avatars/*"
 				    }
 				  ]
 				}
@@ -58,9 +58,10 @@ public class MinioConfig {
 		void initialize() throws MinioException {
 			ensureBucketExists(PUBLIC_BUCKET);
 			ensureBucketExists(PRIVATE_BUCKET);
+			// Content is read through the media gateway, which checks the image lifecycle in PostgreSQL.
 			minioClient.setBucketPolicy(SetBucketPolicyArgs.builder()
 					.bucket(PUBLIC_BUCKET)
-					.config(PUBLIC_READ_POLICY)
+					.config(AVATAR_READ_POLICY)
 					.build());
 		}
 
