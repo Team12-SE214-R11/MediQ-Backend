@@ -6,8 +6,6 @@ import java.util.UUID;
 import com.mediq.notification.NotificationRepository;
 import com.mediq.notification.NotificationService;
 import com.mediq.notification.entity.Notification;
-import com.mediq.notification.entity.Notification.RelatedType;
-import com.mediq.notification.entity.Notification.Type;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,14 +26,17 @@ public class NotificationServiceImpl implements NotificationService {
 	/** Persists a new {@code UNREAD} notification row. */
 	@Override
 	@Transactional
-	public void send(UUID recipientId, UUID actorId, UUID eventId, Type type, String title, String summary,
-			RelatedType relatedType, UUID relatedId) {
+	public void send(UUID recipientId, UUID actorId, UUID eventId, NotificationType type, String title, String summary,
+			NotificationRelatedType relatedType, UUID relatedId) {
 		Objects.requireNonNull(recipientId, "recipientId");
 		Objects.requireNonNull(eventId, "eventId");
 		Objects.requireNonNull(type, "type");
 		UUID effectiveActorId = recipientId.equals(actorId) ? null : actorId;
-		Notification notification = new Notification(recipientId, effectiveActorId, eventId, type, title, summary,
-				relatedType, relatedId);
+		Notification.Type entityType = Notification.Type.valueOf(type.name());
+		Notification.RelatedType entityRelatedType = relatedType == null ? null
+				: Notification.RelatedType.valueOf(relatedType.name());
+		Notification notification = new Notification(recipientId, effectiveActorId, eventId, entityType, title,
+				summary, entityRelatedType, relatedId);
 		notificationRepository.save(notification);
 	}
 

@@ -102,9 +102,11 @@ public class ContentModerationServiceImpl implements ContentModerationService {
 	/** Lists {@code CONFIRMED} images attached to an owner using public gateway URLs (NFR-04.12). */
 	@Override
 	@Transactional(readOnly = true)
-	public List<ImageInfo> findConfirmedImages(Image.OwnerType ownerType, UUID ownerId) {
+	public List<ImageInfo> findConfirmedImages(ImageOwnerType ownerType, UUID ownerId) {
+		Image.OwnerType entityOwnerType = Image.OwnerType.valueOf(ownerType.name());
 		return imageRepository
-			.findByOwnerTypeAndOwnerIdAndStatusOrderByUploadedAtAscIdAsc(ownerType, ownerId, Image.Status.CONFIRMED)
+			.findByOwnerTypeAndOwnerIdAndStatusOrderByUploadedAtAscIdAsc(entityOwnerType, ownerId,
+					Image.Status.CONFIRMED)
 			.stream()
 			.map(image -> new ImageInfo(image.getId(), storageAdapter.publicUrl(image.getOriginalKey()),
 					storageAdapter.publicUrl(image.getDisplayKey()),

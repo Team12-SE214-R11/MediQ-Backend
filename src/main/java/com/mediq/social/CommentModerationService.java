@@ -6,8 +6,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.mediq.social.entity.Comment;
-
 /**
  * Public service contract of the {@code social} module consumed by {@code moderation} for inspecting reported comments
  * and executing admin cascade removals.
@@ -26,8 +24,14 @@ public interface CommentModerationService {
 	 */
 	Instant removeCommentByAdmin(UUID commentId);
 
+	/** Root content type of a comment without exposing {@code social} entities. */
+	enum CommentRootType {
+		QUESTION,
+		ARTICLE
+	}
+
 	/** Projection of a comment without exposing JPA entities across module boundaries. */
-	record CommentView(UUID id, boolean active, Comment.RootType rootType, UUID rootId, String content,
+	record CommentView(UUID id, boolean active, CommentRootType rootType, UUID rootId, String content,
 			UUID authorId) {
 	}
 

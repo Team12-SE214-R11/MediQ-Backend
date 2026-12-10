@@ -68,8 +68,9 @@ public class CommentModerationServiceImpl implements CommentModerationService {
 
 	private static CommentView toView(Comment comment) {
 		boolean active = comment.getStatus() == Comment.Status.ACTIVE && comment.getDeletedAt() == null;
-		return new CommentView(comment.getId(), active, comment.getRootType(), comment.getRootId(),
-				comment.getContent(), comment.getAuthorId());
+		CommentRootType rootType = CommentRootType.valueOf(comment.getRootType().name());
+		return new CommentView(comment.getId(), active, rootType, comment.getRootId(), comment.getContent(),
+				comment.getAuthorId());
 	}
 
 }

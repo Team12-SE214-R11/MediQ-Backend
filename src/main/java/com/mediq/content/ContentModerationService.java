@@ -8,7 +8,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.common.api.ImageInfo;
-import com.mediq.content.entity.Image;
 
 /**
  * Public service contract of the {@code content} module consumed by {@code moderation} for inspecting reported
@@ -29,7 +28,7 @@ public interface ContentModerationService {
 	Instant removeRootContentByAdmin(RootKind kind, UUID id);
 
 	/** Lists {@code CONFIRMED} images attached to an owner, ordered oldest-first, with public URLs. */
-	List<ImageInfo> findConfirmedImages(Image.OwnerType ownerType, UUID ownerId);
+	List<ImageInfo> findConfirmedImages(ImageOwnerType ownerType, UUID ownerId);
 
 	/** Counts active questions for the admin dashboard (API-ADM-16). */
 	long countActiveQuestions();
@@ -41,6 +40,13 @@ public interface ContentModerationService {
 	enum RootKind {
 		QUESTION,
 		ARTICLE
+	}
+
+	/** Discriminator for image owner types without exposing {@code content} entities. */
+	enum ImageOwnerType {
+		QUESTION,
+		ARTICLE,
+		COMMENT
 	}
 
 	/** Projection of a question or article without exposing JPA entities across module boundaries. */
