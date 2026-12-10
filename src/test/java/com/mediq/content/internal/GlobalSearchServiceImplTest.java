@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,6 +41,7 @@ import org.springframework.data.domain.PageImpl;
 class GlobalSearchServiceImplTest {
 
 	private static final UUID DOCTOR = UUID.fromString("c33f1067-8c72-42b3-b8ec-46238902f331");
+	private static final Instant CREATED = Instant.parse("2026-10-05T08:00:00Z");
 
 	@Mock
 	private ContentSearchService content;
@@ -58,7 +60,7 @@ class GlobalSearchServiceImplTest {
 	}
 
 	private static SearchHit hit(ResultType type, double relevance) {
-		return new SearchHit(type, UUID.randomUUID(), relevance, "t", "e", null, List.of());
+		return SearchHit.content(type, UUID.randomUUID(), relevance, "t", "e", null, List.of(), CREATED);
 	}
 
 	private static PaginationResponse<SearchHit> page(long total, SearchHit... hits) {
@@ -87,11 +89,11 @@ class GlobalSearchServiceImplTest {
 	}
 
 	@Test
-	void doctorsShowTheNameAndAOneLineSummary() {
-		DoctorHit found = new DoctorHit(DOCTOR, "Tim mạch", "Bác sĩ", "BV Chợ Rẫy", 0.3);
+	void doctorsAreFlatWithTheirIdentityAndSpecialty() {
+		DoctorHit found = new DoctorHit(DOCTOR, "Tim mạch", "Bác sĩ", "BV Chợ Rẫy", 0.3, CREATED);
 		when(doctors.searchDoctors(eq("lan"), eq("lan"), any()))
 			.thenAnswer(inv -> new PageImpl<>(List.of(found), inv.getArgument(2), 1));
-		AuthorSummary author = new AuthorSummary(DOCTOR, "bs_lan", "BS Nguyễn Lan", null, true);
+		AuthorSummary author = new AuthorSummary(DOCTOR, "bs_lan", "BS Nguyễn Lan", "https://media.test/a.webp", true);
 		when(authorLookup.findAuthors(any())).thenReturn(Map.of(DOCTOR, author));
 
 		PaginationResponse<SearchHit> result = service.search("lan", SearchCategory.DOCTORS, new PageQuery(1, 20));
@@ -99,19 +101,30 @@ class GlobalSearchServiceImplTest {
 		assertThat(result.items()).singleElement().satisfies(item -> {
 			assertThat(item.resultType()).isEqualTo(ResultType.DOCTOR);
 			assertThat(item.id()).isEqualTo(DOCTOR);
-			assertThat(item.title()).isEqualTo("BS Nguyễn Lan");
-			assertThat(item.excerpt()).isEqualTo("Bác sĩ · Tim mạch · BV Chợ Rẫy");
-			assertThat(item.author()).isEqualTo(author);
+			assertThat(item.username()).isEqualTo("bs_lan");
+			assertThat(item.displayName()).isEqualTo("BS Nguyễn Lan");
+			assertThat(item.avatarUrl()).isEqualTo("https://media.test/a.webp");
+			assertThat(item.verifiedDoctor()).isTrue();
+			assertThat(item.suspended()).isFalse();
+			assertThat(item.specialty()).isEqualTo("Tim mạch");
+			assertThat(item.createdAt()).isEqualTo(CREATED);
+			// The contract leaves these null for a doctor.
+			assertThat(item.title()).isNull();
+			assertThat(item.excerpt()).isNull();
+			assertThat(item.author()).isNull();
+			assertThat(item.tags()).isNull();
+			assertThat(item.tagName()).isNull();
 		});
 		assertThat(result.totalItems()).isEqualTo(1);
 	}
 
 	@Test
-	void tagsShowTheirName() {
+	void tagsCarryTheirNameInTagName() {
 		UUID tagId = UUID.randomUUID();
 		Tag tag = mock(Tag.class);
 		when(tag.getId()).thenReturn(tagId);
 		when(tag.getName()).thenReturn("Tim mạch");
+		when(tag.getCreatedAt()).thenReturn(CREATED);
 		when(tags.searchRanked(eq("tim"), eq("tim"), any()))
 			.thenAnswer(inv -> new PageImpl<>(List.<SearchRow>of(new Row(tagId, 0.2)), inv.getArgument(2), 1));
 		when(tags.findAllById(any())).thenReturn(List.of(tag));
@@ -120,15 +133,18 @@ class GlobalSearchServiceImplTest {
 
 		assertThat(result.items()).singleElement().satisfies(item -> {
 			assertThat(item.resultType()).isEqualTo(ResultType.TAG);
-			assertThat(item.title()).isEqualTo("Tim mạch");
+			assertThat(item.tagName()).isEqualTo("Tim mạch");
+			assertThat(item.createdAt()).isEqualTo(CREATED);
+			assertThat(item.title()).isNull();
 			assertThat(item.author()).isNull();
+			assertThat(item.tags()).isNull();
 		});
 	}
 
 	private void stubAll(SearchHit question, SearchHit article, SearchHit doctor, SearchHit tag) {
 		when(content.searchQuestions(eq("tim"), any())).thenReturn(page(2, question, hit(ResultType.QUESTION, 0.1)));
 		when(content.searchArticles(eq("tim"), any())).thenReturn(page(1, article));
-		DoctorHit unused = new DoctorHit(doctor.id(), "s", "t", "w", doctor.relevanceScore());
+		DoctorHit unused = new DoctorHit(doctor.id(), "s", "t", "w", doctor.relevanceScore(), CREATED);
 		when(doctors.searchDoctors(eq("tim"), eq("tim"), any()))
 			.thenAnswer(inv -> new PageImpl<>(List.of(unused), inv.getArgument(2), 1));
 		when(authorLookup.findAuthors(any())).thenReturn(Map.of());
@@ -138,6 +154,7 @@ class GlobalSearchServiceImplTest {
 		Tag entity = mock(Tag.class);
 		when(entity.getId()).thenReturn(tag.id());
 		when(entity.getName()).thenReturn("Tim mạch");
+		when(entity.getCreatedAt()).thenReturn(CREATED);
 		when(tags.findAllById(any())).thenReturn(List.of(entity));
 	}
 

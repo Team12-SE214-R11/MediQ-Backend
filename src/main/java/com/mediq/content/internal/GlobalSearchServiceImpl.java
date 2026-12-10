@@ -21,7 +21,6 @@ import com.mediq.content.SearchCategory;
 import com.mediq.content.SearchRow;
 import com.mediq.content.TagRepository;
 import com.mediq.content.dto.SearchHit;
-import com.mediq.content.dto.SearchHit.ResultType;
 import com.mediq.content.entity.Tag;
 import com.mediq.user.AuthorLookup;
 
@@ -38,8 +37,6 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
 	 * here: five pages of 20 are plenty for a search box, and a deeper search should pick a category.
 	 */
 	public static final int MAX_MERGED_WINDOW = 100;
-
-	private static final String SEPARATOR = " · ";
 
 	private static final Comparator<SearchHit> BEST_FIRST = Comparator
 		.comparingDouble(SearchHit::relevanceScore)
@@ -103,13 +100,8 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
 		Page<DoctorHit> page = doctors.searchDoctors(q, ContentText.escapeLike(q), pageable);
 		Map<UUID, AuthorSummary> authors = authorLookup
 			.findAuthors(page.getContent().stream().map(DoctorHit::accountId).collect(Collectors.toSet()));
-		return page.map(hit -> {
-			AuthorSummary author = authors.get(hit.accountId());
-			String title = author == null ? "" : author.displayName();
-			String excerpt = hit.professionalTitle() + SEPARATOR + hit.specialty() + SEPARATOR + hit.workplace();
-			return new SearchHit(ResultType.DOCTOR, hit.accountId(), hit.relevance(), title, excerpt, author,
-					List.of());
-		});
+		return page.map(hit -> SearchHit.doctor(hit.accountId(), hit.relevance(), authors.get(hit.accountId()),
+				hit.specialty(), hit.createdAt()));
 	}
 
 	private Page<SearchHit> tagHits(String q, Pageable pageable) {
@@ -117,8 +109,10 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
 		Map<UUID, Tag> byId = tags.findAllById(page.getContent().stream().map(SearchRow::getId).toList())
 			.stream()
 			.collect(Collectors.toMap(Tag::getId, Function.identity()));
-		return page.map(row -> new SearchHit(ResultType.TAG, row.getId(), row.getRelevance(),
-				byId.get(row.getId()).getName(), null, null, List.of()));
+		return page.map(row -> {
+			Tag tag = byId.get(row.getId());
+			return SearchHit.tag(row.getId(), row.getRelevance(), tag.getName(), tag.getCreatedAt());
+		});
 	}
 
 }

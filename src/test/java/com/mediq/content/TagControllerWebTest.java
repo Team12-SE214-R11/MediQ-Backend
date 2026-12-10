@@ -19,11 +19,11 @@ import com.mediq.security.AccountRevocationLookup;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.RefreshCookieFactory;
 import com.mediq.security.Role;
-import com.mediq.common.api.CursorPaginationResponse;
 import com.mediq.common.api.PageQuery;
 import com.mediq.common.api.PaginationResponse;
 import com.mediq.content.dto.SearchHit;
-import com.mediq.content.dto.TagContentItem;
+import com.mediq.content.dto.TagContentsResponse;
+import com.mediq.content.dto.TagSummary;
 import com.mediq.security.SecurityConfig;
 import com.mediq.security.TokenRevocationStore;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,13 +74,33 @@ class TagControllerWebTest {
 
 	@Test
 	void aMemberReadsTheContentsOfATag() throws Exception {
-		when(tagService.contents(eq(TAG_ID), any()))
-			.thenReturn(new CursorPaginationResponse<TagContentItem>(List.of(), 20, null, false, null));
+		when(tagService.contents(eq(ME), eq(TAG_ID), eq(TagContentFilter.ALL), any()))
+			.thenReturn(new TagContentsResponse(new TagSummary(TAG_ID, "Tim mạch"), List.of(), 20, null, false, null));
 
 		mvc.perform(get("/api/v1/tags/" + TAG_ID + "/contents").with(as(ME, Role.NORMAL_USER)))
 			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.tag.id").value(TAG_ID.toString()))
+			.andExpect(jsonPath("$.tag.name").value("Tim mạch"))
 			.andExpect(jsonPath("$.hasMore").value(false))
-			.andExpect(jsonPath("$.nextCursor").doesNotExist());
+			.andExpect(jsonPath("$.nextCursor").value(org.hamcrest.Matchers.nullValue()))
+			.andExpect(jsonPath("$.totalItems").value(org.hamcrest.Matchers.nullValue()));
+	}
+
+	@Test
+	void theContentTypeFilterIsPassedOn() throws Exception {
+		when(tagService.contents(eq(ME), eq(TAG_ID), eq(TagContentFilter.ARTICLE), any()))
+			.thenReturn(new TagContentsResponse(new TagSummary(TAG_ID, "Tim mạch"), List.of(), 20, null, false, null));
+
+		mvc.perform(get("/api/v1/tags/" + TAG_ID + "/contents").param("contentType", "ARTICLE")
+			.with(as(ME, Role.VERIFIED_DOCTOR))).andExpect(status().isOk());
+		verify(tagService).contents(eq(ME), eq(TAG_ID), eq(TagContentFilter.ARTICLE), any());
+	}
+
+	@Test
+	void anUnknownContentTypeIsRejected() throws Exception {
+		mvc.perform(get("/api/v1/tags/" + TAG_ID + "/contents").param("contentType", "COMMENT")
+			.with(as(ME, Role.NORMAL_USER))).andExpect(status().isUnprocessableEntity());
+		verifyNoInteractions(tagService);
 	}
 
 	@Test

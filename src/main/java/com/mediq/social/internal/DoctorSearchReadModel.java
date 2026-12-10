@@ -36,7 +36,7 @@ class DoctorSearchReadModel implements DoctorSearchLookup {
 			""".formatted(LIKE);
 
 	private static final String SELECT = """
-			select p.account_id, p.specialty, p.professional_title, p.workplace,
+			select p.account_id, p.specialty, p.professional_title, p.workplace, p.created_at,
 			       cast(0.2 * greatest(
 			                word_similarity(fn_unaccent_immutable(lower(:q)), fn_unaccent_immutable(lower(a.display_name))),
 			                word_similarity(fn_unaccent_immutable(lower(:q)), fn_unaccent_immutable(lower(p.specialty))))
@@ -65,7 +65,8 @@ class DoctorSearchReadModel implements DoctorSearchLookup {
 			.param("limit", pageable.getPageSize())
 			.param("offset", pageable.getOffset())
 			.query((rs, rowNum) -> new DoctorHit(rs.getObject("account_id", UUID.class), rs.getString("specialty"),
-					rs.getString("professional_title"), rs.getString("workplace"), rs.getDouble("relevance")))
+					rs.getString("professional_title"), rs.getString("workplace"), rs.getDouble("relevance"),
+					rs.getObject("created_at", java.time.OffsetDateTime.class).toInstant()))
 			.list();
 		return new PageImpl<>(hits, pageable, total == null ? 0 : total);
 	}

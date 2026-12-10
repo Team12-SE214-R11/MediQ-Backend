@@ -58,9 +58,9 @@ public class ContentSearchServiceImpl implements ContentSearchService {
 		Map<UUID, List<TagSummary>> tags = tagsOf(ids.isEmpty() ? List.of() : questionTags.findTagRows(ids));
 		return PaginationResponse.from(page, row -> {
 			Question question = byId.get(row.getId());
-			return new SearchHit(SearchHit.ResultType.QUESTION, row.getId(), row.getRelevance(), question.getTitle(),
-					ContentText.excerpt(question.getBody()), authors.get(question.getAuthorId()),
-					tags.getOrDefault(row.getId(), List.of()));
+			return SearchHit.content(SearchHit.ResultType.QUESTION, row.getId(), row.getRelevance(),
+					question.getTitle(), ContentText.excerpt(question.getBody()), authors.get(question.getAuthorId()),
+					tags.getOrDefault(row.getId(), List.of()), question.getCreatedAt());
 		});
 	}
 
@@ -77,9 +77,9 @@ public class ContentSearchServiceImpl implements ContentSearchService {
 		Map<UUID, List<TagSummary>> tags = tagsOf(ids.isEmpty() ? List.of() : articleTags.findTagRows(ids));
 		return PaginationResponse.from(page, row -> {
 			Article article = byId.get(row.getId());
-			return new SearchHit(SearchHit.ResultType.ARTICLE, row.getId(), row.getRelevance(), article.getTitle(),
-					ContentText.excerpt(article.getBody()), authors.get(article.getAuthorId()),
-					tags.getOrDefault(row.getId(), List.of()));
+			return SearchHit.content(SearchHit.ResultType.ARTICLE, row.getId(), row.getRelevance(),
+					article.getTitle(), ContentText.excerpt(article.getBody()), authors.get(article.getAuthorId()),
+					tags.getOrDefault(row.getId(), List.of()), article.getCreatedAt());
 		});
 	}
 

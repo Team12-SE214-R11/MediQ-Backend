@@ -19,4 +19,8 @@ public interface DoctorVerificationRepository extends JpaRepository<DoctorVerifi
 	/** The newest request of an account: {@code submitted_at DESC, id DESC} (API-DV-04). */
 	Optional<DoctorVerification> findFirstByAccountIdOrderBySubmittedAtDescIdDesc(UUID accountId);
 
+	/** The newest request of an account among the given statuses: {@code submitted_at DESC, id DESC}. */
+	Optional<DoctorVerification> findFirstByAccountIdAndStatusInOrderBySubmittedAtDescIdDesc(UUID accountId,
+			Collection<VerificationStatus> statuses);
+
 }

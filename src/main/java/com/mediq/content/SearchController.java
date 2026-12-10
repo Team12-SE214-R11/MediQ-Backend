@@ -28,7 +28,7 @@ public class SearchController {
 
 	@GetMapping
 	@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR')")
-	public PaginationResponse<SearchHit> search(@RequestParam @NotBlank @Size(max = 100) String q,
+	public PaginationResponse<SearchHit> search(@RequestParam @NotBlank @Size(max = 200) String q,
 			@RequestParam(defaultValue = "ALL") SearchCategory category, @Valid PageQuery query) {
 		return searchService.search(q.strip(), category, query);
 	}

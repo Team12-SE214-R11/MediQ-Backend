@@ -1,17 +1,15 @@
 package com.mediq.content.internal;
 
-import java.util.ArrayList;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.mediq.common.api.AppException;
-import com.mediq.common.api.AuthorSummary;
 import com.mediq.common.api.Cursor;
 import com.mediq.common.api.CursorPaginationResponse;
 import com.mediq.common.api.CursorQuery;
@@ -24,15 +22,19 @@ import com.mediq.content.QuestionTagRepository;
 import com.mediq.content.TagCount;
 import com.mediq.content.TagRepository;
 import com.mediq.content.TagRow;
+import com.mediq.content.TagContentFilter;
 import com.mediq.content.TagService;
+import com.mediq.content.ContentEngagementLookup.Engagement;
+import com.mediq.content.ContentEngagementLookup.Kind;
 import com.mediq.content.dto.TagContentItem;
 import com.mediq.content.dto.TagContentItem.ContentType;
+import com.mediq.content.dto.TagContentsResponse;
 import com.mediq.content.dto.TagItem;
 import com.mediq.content.dto.TagSummary;
 import com.mediq.content.entity.Article;
 import com.mediq.content.entity.Question;
+import com.mediq.content.entity.Revision;
 import com.mediq.content.entity.Tag;
-import com.mediq.user.AuthorLookup;
 
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
@@ -48,16 +50,16 @@ public class TagServiceImpl implements TagService {
 	private final ArticleTagRepository articleTags;
 	private final QuestionRepository questions;
 	private final ArticleRepository articles;
-	private final AuthorLookup authorLookup;
+	private final ContentAssembler assembler;
 
 	public TagServiceImpl(TagRepository tags, QuestionTagRepository questionTags, ArticleTagRepository articleTags,
-			QuestionRepository questions, ArticleRepository articles, AuthorLookup authorLookup) {
+			QuestionRepository questions, ArticleRepository articles, ContentAssembler assembler) {
 		this.tags = tags;
 		this.questionTags = questionTags;
 		this.articleTags = articleTags;
 		this.questions = questions;
 		this.articles = articles;
-		this.authorLookup = authorLookup;
+		this.assembler = assembler;
 	}
 
 	@Override
@@ -84,62 +86,58 @@ public class TagServiceImpl implements TagService {
 	/**
 	 * Loads one page worth of rows (plus one) from each table and merges them. Both lists are already in
 	 * {@code (created_at, id)} descending order, so the first {@code size + 1} of the merge are exactly the first
-	 * {@code size + 1} of the union.
+	 * {@code size + 1} of the union. The tag itself may be deleted: the queries look at the content-tag links only, so
+	 * the old contents stay reachable (BR-17).
 	 */
 	@Override
 	@Transactional(readOnly = true)
-	public CursorPaginationResponse<TagContentItem> contents(UUID tagId, CursorQuery query) {
-		tags.findById(tagId).filter(tag -> tag.getDeletedAt() == null).orElseThrow(AppException::notFound);
+	public TagContentsResponse contents(UUID viewerId, UUID tagId, TagContentFilter filter, CursorQuery query) {
+		Tag tag = tags.findById(tagId).orElseThrow(AppException::notFound);
 
 		Optional<Cursor> after = query.after();
 		Limit limit = Limit.of(query.fetchSize());
-		List<Question> questionRows = after.isPresent()
-				? questions.findFeedByTagAfter(tagId, after.get().createdAt(), after.get().id(), limit)
-				: questions.findFeedByTag(tagId, limit);
-		List<Article> articleRows = after.isPresent()
-				? articles.findFeedByTagAfter(tagId, after.get().createdAt(), after.get().id(), limit)
-				: articles.findFeedByTag(tagId, limit);
+		List<Question> questionRows = !filter.includesQuestions() ? List.of()
+				: after.isPresent() ? questions.findFeedByTagAfter(tagId, after.get().createdAt(), after.get().id(), limit)
+						: questions.findFeedByTag(tagId, limit);
+		List<Article> articleRows = !filter.includesArticles() ? List.of()
+				: after.isPresent() ? articles.findFeedByTagAfter(tagId, after.get().createdAt(), after.get().id(), limit)
+						: articles.findFeedByTag(tagId, limit);
 
 		List<Row> merged = Stream
 			.concat(questionRows.stream()
-				.map(q -> new Row(ContentType.QUESTION, q.getId(), q.getAuthorId(), q.getTitle(), q.getBody(),
-						q.getCreatedAt(), q.getUpdatedAt())),
+				.map(q -> new Row(ContentType.QUESTION, q.getId(), q.getAuthorId(), q.getTitle(), q.getBody(), null,
+						q.getCreatedAt())),
 					articleRows.stream()
 						.map(a -> new Row(ContentType.ARTICLE, a.getId(), a.getAuthorId(), a.getTitle(), a.getBody(),
-								a.getCreatedAt(), a.getUpdatedAt())))
+								a.getScore(), a.getCreatedAt())))
 			.sorted(NEWEST_FIRST)
 			.limit(query.fetchSize())
 			.toList();
 
-		Map<UUID, AuthorSummary> authors = authorLookup
-			.findAuthors(merged.stream().map(Row::authorId).collect(Collectors.toSet()));
-		Map<UUID, List<TagSummary>> tagsOf = new HashMap<>();
-		List<UUID> questionIds = idsOf(merged, ContentType.QUESTION);
-		List<UUID> articleIds = idsOf(merged, ContentType.ARTICLE);
-		addTags(tagsOf, questionIds.isEmpty() ? List.of() : questionTags.findTagRows(questionIds));
-		addTags(tagsOf, articleIds.isEmpty() ? List.of() : articleTags.findTagRows(articleIds));
+		ContentView questionView = viewOf(merged, ContentType.QUESTION, viewerId);
+		ContentView articleView = viewOf(merged, ContentType.ARTICLE, viewerId);
 
-		return CursorPaginationResponse.of(merged, query,
-				row -> new TagContentItem(row.type(), row.id(), row.title(), ContentText.excerpt(row.body()),
-						authors.get(row.authorId()), tagsOf.getOrDefault(row.id(), List.of()), row.createdAt(),
-						row.updatedAt()),
-				row -> new Cursor(row.createdAt(), row.id()));
+		CursorPaginationResponse<TagContentItem> page = CursorPaginationResponse.of(merged, query, row -> {
+			ContentView view = row.type() == ContentType.QUESTION ? questionView : articleView;
+			Engagement engagement = view.engagement(row.id());
+			return new TagContentItem(row.type(), row.id(), row.title(), ContentText.excerpt(row.body()),
+					view.author(row.authorId()), view.tags(row.id()), view.thumbnailUrl(row.id()),
+					engagement.commentCount(), row.score(), view.edited(row.id()), engagement.bookmarked(),
+					row.createdAt());
+		}, row -> new Cursor(row.createdAt(), row.id()));
+		return TagContentsResponse.of(new TagSummary(tag.getId(), tag.getName()), page);
 	}
 
-	private static List<UUID> idsOf(List<Row> rows, ContentType type) {
-		List<UUID> ids = new ArrayList<>();
-		for (Row row : rows) {
-			if (row.type() == type) {
-				ids.add(row.id());
-			}
-		}
-		return ids;
-	}
-
-	private static void addTags(Map<UUID, List<TagSummary>> target, List<TagRow> rows) {
-		for (TagRow row : rows) {
-			target.computeIfAbsent(row.contentId(), id -> new ArrayList<>()).add(new TagSummary(row.tagId(), row.name()));
-		}
+	/** The related data (authors, tags, images, engagement) of the rows of one kind, in a fixed number of queries. */
+	private ContentView viewOf(List<Row> rows, ContentType type, UUID viewerId) {
+		List<Row> own = rows.stream().filter(row -> row.type() == type).toList();
+		List<UUID> ids = own.stream().map(Row::id).toList();
+		List<UUID> authorIds = own.stream().map(Row::authorId).distinct().toList();
+		boolean question = type == ContentType.QUESTION;
+		List<TagRow> tagRows = ids.isEmpty() ? List.of()
+				: question ? questionTags.findTagRows(ids) : articleTags.findTagRows(ids);
+		return assembler.load(question ? Revision.ContentType.QUESTION : Revision.ContentType.ARTICLE,
+				question ? Kind.QUESTION : Kind.ARTICLE, ids, authorIds, tagRows, viewerId, false);
 	}
 
 	/** Newest first; equal timestamps by id in PostgreSQL's {@code uuid} order (unsigned bytes), as the cursor does. */
@@ -153,8 +151,8 @@ public class TagServiceImpl implements TagService {
 				: Long.compareUnsigned(b.id().getLeastSignificantBits(), a.id().getLeastSignificantBits());
 	};
 
-	private record Row(ContentType type, UUID id, UUID authorId, String title, String body, java.time.Instant createdAt,
-			java.time.Instant updatedAt) {
+	private record Row(ContentType type, UUID id, UUID authorId, String title, String body, Integer score,
+			Instant createdAt) {
 	}
 
 }

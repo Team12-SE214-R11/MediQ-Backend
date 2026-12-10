@@ -2,16 +2,17 @@ package com.mediq.content;
 
 import java.util.UUID;
 
-import com.mediq.common.api.CursorPaginationResponse;
 import com.mediq.common.api.CursorQuery;
 import com.mediq.common.api.PageQuery;
 import com.mediq.common.api.PaginationResponse;
-import com.mediq.content.dto.TagContentItem;
+import com.mediq.content.dto.TagContentsResponse;
 import com.mediq.content.dto.TagItem;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,11 +39,12 @@ public class TagController {
 		return tagService.list(q, query);
 	}
 
-	/** Everything filed under one specialty: questions and articles together, newest first (cursor-paged). */
+	/** Everything filed under one specialty: questions and articles together, newest first (API-SOC-23). */
 	@GetMapping("/{tagId}/contents")
 	@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR')")
-	public CursorPaginationResponse<TagContentItem> contents(@PathVariable UUID tagId, @Valid CursorQuery query) {
-		return tagService.contents(tagId, query);
+	public TagContentsResponse contents(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID tagId,
+			@RequestParam(defaultValue = "ALL") TagContentFilter contentType, @Valid CursorQuery query) {
+		return tagService.contents(UUID.fromString(jwt.getSubject()), tagId, contentType, query);
 	}
 
 }

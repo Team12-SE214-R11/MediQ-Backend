@@ -95,19 +95,28 @@ class SearchControllerWebTest {
 	}
 
 	@Test
+	void aKeywordOfTwoHundredCharactersIsAccepted() throws Exception {
+		String q = "x".repeat(200);
+		when(searchService.search(eq(q), eq(SearchCategory.ALL), any(PageQuery.class))).thenReturn(empty());
+
+		mvc.perform(get("/api/v1/search").param("q", q).with(as(ME, Role.NORMAL_USER)))
+			.andExpect(status().isOk());
+	}
+
+	@Test
 	void aMissingBlankOrTooLongKeywordIsRejectedBeforeTheService() throws Exception {
 		mvc.perform(get("/api/v1/search").with(as(ME, Role.NORMAL_USER)))
 			.andExpect(status().isUnprocessableEntity());
 		mvc.perform(get("/api/v1/search").param("q", "   ").with(as(ME, Role.NORMAL_USER)))
 			.andExpect(status().isUnprocessableEntity());
-		mvc.perform(get("/api/v1/search").param("q", "x".repeat(101)).with(as(ME, Role.NORMAL_USER)))
+		mvc.perform(get("/api/v1/search").param("q", "x".repeat(201)).with(as(ME, Role.NORMAL_USER)))
 			.andExpect(status().isUnprocessableEntity());
 		verifyNoInteractions(searchService);
 	}
 
 	@Test
 	void anUnknownCategoryIsRejected() throws Exception {
-		mvc.perform(get("/api/v1/search").param("q", "lan").param("category", "USERS")
+		mvc.perform(get("/api/v1/search").param("q", "lan").param("category", "BOGUS")
 			.with(as(ME, Role.NORMAL_USER))).andExpect(status().isUnprocessableEntity());
 		verifyNoInteractions(searchService);
 	}

@@ -16,7 +16,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** {@code PUT /api/v1/doctors/me/visibility}: a verified doctor hides or shows the own Doctor Profile (BR-32). */
+/**
+ * {@code PUT /api/v1/doctors/me/visibility} (API-DV-13): the owner of a Doctor Profile, a verified doctor or one whose
+ * approval was revoked, hides or shows it (BR-32). The service refuses a NORMAL_USER who has no profile.
+ */
 @RestController
 @RequestMapping("/doctors/me")
 public class DoctorProfileController {
@@ -28,7 +31,7 @@ public class DoctorProfileController {
 	}
 
 	@PutMapping("/visibility")
-	@PreAuthorize("hasRole('VERIFIED_DOCTOR')")
+	@PreAuthorize("hasAnyRole('VERIFIED_DOCTOR', 'NORMAL_USER')")
 	public ResponseEntity<VisibilityResponse> setVisibility(@AuthenticationPrincipal Jwt jwt,
 			@Valid @RequestBody VisibilityRequest request) {
 		return ResponseEntity.ok()

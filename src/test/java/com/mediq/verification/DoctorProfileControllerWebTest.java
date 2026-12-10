@@ -69,14 +69,29 @@ class DoctorProfileControllerWebTest {
 	@Test
 	void aVerifiedDoctorHidesTheProfile() throws Exception {
 		when(doctorProfileService.setHidden(ME, true))
-			.thenReturn(new VisibilityResponse(true, Instant.parse("2026-12-10T03:00:00Z")));
+			.thenReturn(new VisibilityResponse(true, "v1.0", Instant.parse("2026-11-20T10:00:00Z")));
 
 		mvc.perform(put("/api/v1/doctors/me/visibility").with(as(ME, Role.VERIFIED_DOCTOR))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"hidden\":true}"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.hidden").value(true));
+			.andExpect(jsonPath("$.hidden").value(true))
+			.andExpect(jsonPath("$.consentVersion").value("v1.0"))
+			.andExpect(jsonPath("$.consentedAt").value("2026-11-20T10:00:00Z"));
 		verify(doctorProfileService).setHidden(ME, true);
+	}
+
+	@Test
+	void aRevokedDoctorWhoIsNowANormalUserReachesTheService() throws Exception {
+		when(doctorProfileService.setHidden(ME, false))
+			.thenReturn(new VisibilityResponse(false, "v1.0", Instant.parse("2026-11-20T10:00:00Z")));
+
+		mvc.perform(put("/api/v1/doctors/me/visibility").with(as(ME, Role.NORMAL_USER))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"hidden\":false,\"consentAccepted\":true}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.hidden").value(false));
+		verify(doctorProfileService).setHidden(ME, false);
 	}
 
 	@Test
@@ -90,14 +105,12 @@ class DoctorProfileControllerWebTest {
 	}
 
 	@Test
-	void everyOtherRoleGets403() throws Exception {
-		for (Role role : new Role[] { Role.NORMAL_USER, Role.ADMIN }) {
-			mvc.perform(put("/api/v1/doctors/me/visibility").with(as(ME, role))
-				.contentType(MediaType.APPLICATION_JSON)
-				.content("{\"hidden\":true}"))
-				.andExpect(status().isForbidden())
-				.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
-		}
+	void anAdminGets403() throws Exception {
+		mvc.perform(put("/api/v1/doctors/me/visibility").with(as(ME, Role.ADMIN))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"hidden\":true}"))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
 		verifyNoInteractions(doctorProfileService);
 	}
 
