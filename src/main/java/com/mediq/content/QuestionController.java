@@ -57,14 +57,14 @@ public class QuestionController {
 	}
 
 	@PutMapping("/{questionId}")
-	@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR')")
+	@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR') and hasPermission(#questionId, 'QUESTION', 'WRITE')")
 	public QuestionDetail edit(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID questionId,
 			@Valid @RequestBody SaveQuestionRequest request) {
 		return questionService.edit(UUID.fromString(jwt.getSubject()), questionId, request);
 	}
 
 	@DeleteMapping("/{questionId}")
-	@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR')")
+	@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR') and hasPermission(#questionId, 'QUESTION', 'DELETE')")
 	public ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID questionId) {
 		questionService.delete(UUID.fromString(jwt.getSubject()), questionId);
 		return ResponseEntity.noContent().build();

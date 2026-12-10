@@ -1,7 +1,12 @@
 package com.mediq.content;
 
+import java.util.UUID;
+
+import com.mediq.common.api.CursorPaginationResponse;
+import com.mediq.common.api.CursorQuery;
 import com.mediq.common.api.PageQuery;
 import com.mediq.common.api.PaginationResponse;
+import com.mediq.content.dto.TagContentItem;
 import com.mediq.content.dto.TagItem;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
@@ -9,6 +14,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,6 +36,13 @@ public class TagController {
 	public PaginationResponse<TagItem> list(@RequestParam(required = false) @Size(max = 100) String q,
 			@Valid PageQuery query) {
 		return tagService.list(q, query);
+	}
+
+	/** Everything filed under one specialty: questions and articles together, newest first (cursor-paged). */
+	@GetMapping("/{tagId}/contents")
+	@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR')")
+	public CursorPaginationResponse<TagContentItem> contents(@PathVariable UUID tagId, @Valid CursorQuery query) {
+		return tagService.contents(tagId, query);
 	}
 
 }

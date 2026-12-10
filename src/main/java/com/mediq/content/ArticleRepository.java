@@ -21,6 +21,10 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 
 	Optional<Article> findByIdAndDeletedAtIsNull(UUID id);
 
+	/** Author of an active {@code Article}; empty when it does not exist or is soft-deleted (used by the ownership checker). */
+	@Query("select q.authorId from Article q where q.id = :id and q.deletedAt is null")
+	Optional<UUID> findActiveAuthorId(@Param("id") UUID id);
+
 	/** Serialises concurrent edits of one article, so revision numbers stay gapless. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select q from Article q where q.id = :id and q.deletedAt is null")
@@ -73,17 +77,20 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 	 * Vietnamese full-text search without diacritics (REQ-SOC-018) over titles, bodies, tag names and author names: the generated
 	 * {@code search_vector} and the query both pass through {@code fn_unaccent_immutable}, and the title, tag names
 	 * and author names match partially through the trigram indexes. A hit that only matches a tag or an author still
-	 * ranks above zero. {@code likeText} is {@code q} with LIKE wildcards escaped by {@code !}.
+	 * ranks above zero. {@code likeText} is {@code q} with LIKE wildcards escaped by {@code !}. A title that only resembles {@code q}
+	 * (a typo) matches through {@code pg_trgm} word similarity ({@code <%}, GIN trigram index) and adds a small bonus.
 	 */
 	@Query(value = """
 			select q.id as id,
 			       cast(ts_rank(q.search_vector, websearch_to_tsquery('simple', fn_unaccent_immutable(:q)))
 			            + case when fn_unaccent_immutable(lower(q.title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!' then 0.1 else 0.05 end
+			            + 0.2 * word_similarity(fn_unaccent_immutable(lower(:q)), fn_unaccent_immutable(lower(q.title)))
 			            as double precision) as relevance
 			from articles q
 			where q.deleted_at is null
 			  and (q.search_vector @@ websearch_to_tsquery('simple', fn_unaccent_immutable(:q))
 			       or fn_unaccent_immutable(lower(q.title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+			       or fn_unaccent_immutable(lower(:q)) <% fn_unaccent_immutable(lower(q.title))
 			       or exists (select 1 from article_tags ct join tags t on t.id = ct.tag_id
 			                   where ct.article_id = q.id and t.deleted_at is null
 			                     and fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!')
@@ -99,6 +106,7 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 			where q.deleted_at is null
 			  and (q.search_vector @@ websearch_to_tsquery('simple', fn_unaccent_immutable(:q))
 			       or fn_unaccent_immutable(lower(q.title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+			       or fn_unaccent_immutable(lower(:q)) <% fn_unaccent_immutable(lower(q.title))
 			       or exists (select 1 from article_tags ct join tags t on t.id = ct.tag_id
 			                   where ct.article_id = q.id and t.deleted_at is null
 			                     and fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!')

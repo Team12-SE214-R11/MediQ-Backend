@@ -20,7 +20,7 @@ public interface ArticleService {
 	/** API-SOC-06: {@code 403 ROLE_NOT_ALLOWED} unless the caller is a verified doctor right now. */
 	ArticleDetail create(UUID authorId, SaveArticleRequest request);
 
-	/** API-SOC-07: verified doctor and author ({@code ROLE_NOT_ALLOWED}, then {@code NOT_OWNER}). */
+	/** API-SOC-07: verified doctor ({@code ROLE_NOT_ALLOWED}); author-only is enforced at the controller by {@code hasPermission} ({@code NOT_OWNER}). */
 	ArticleDetail edit(UUID editorId, UUID articleId, SaveArticleRequest request);
 
 	/** API-SOC-08: verified doctor and author; soft delete, cascaded to comments and images by the database. */

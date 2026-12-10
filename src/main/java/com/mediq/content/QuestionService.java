@@ -20,7 +20,7 @@ public interface QuestionService {
 	/** API-SOC-01: the question, its tags, revision 1 and the claimed images in one transaction. */
 	QuestionDetail create(UUID authorId, SaveQuestionRequest request);
 
-	/** API-SOC-02: author only ({@code NOT_OWNER}); writes a new revision and syncs tags and images. */
+	/** API-SOC-02: author only, enforced at the controller by {@code hasPermission} ({@code NOT_OWNER}); writes a new revision and syncs tags and images. */
 	QuestionDetail edit(UUID editorId, UUID questionId, SaveQuestionRequest request);
 
 	/** API-SOC-03: author only; soft delete, cascaded to comments and images by the database. */

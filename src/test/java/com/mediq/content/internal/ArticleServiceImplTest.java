@@ -3,7 +3,6 @@ package com.mediq.content.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -39,7 +38,6 @@ import org.springframework.context.ApplicationEventPublisher;
 class ArticleServiceImplTest {
 
 	private static final UUID DOCTOR = UUID.fromString("c33f1067-8c72-42b3-b8ec-46238902f331");
-	private static final UUID OTHER_DOCTOR = UUID.fromString("0f9a3a7e-4b1d-4a63-9d3c-0d9a3a7e4b1d");
 	private static final UUID ARTICLE_ID = UUID.fromString("f1e2d3c4-b5a6-4980-8a2b-3c4d5e6f7a8b");
 	private static final SaveArticleRequest REQUEST = new SaveArticleRequest("Tăng huyết áp", "Nội dung",
 			List.of(UUID.randomUUID()), List.of());
@@ -89,17 +87,6 @@ class ArticleServiceImplTest {
 
 		assertThatThrownBy(() -> service.create(DOCTOR, REQUEST)).isInstanceOfSatisfying(AppException.class,
 				ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.ROLE_NOT_ALLOWED));
-	}
-
-	@Test
-	void editingAnotherDoctorsArticleIsNotOwner() {
-		accountIs(DOCTOR, Role.VERIFIED_DOCTOR, AccountStatus.ACTIVE);
-		when(articles.lockActiveById(ARTICLE_ID)).thenReturn(Optional.of(new Article(OTHER_DOCTOR, "t", "b")));
-
-		assertThatThrownBy(() -> service.edit(DOCTOR, ARTICLE_ID, REQUEST)).isInstanceOfSatisfying(AppException.class,
-				ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_OWNER));
-		verify(revisions, never()).save(any());
-		verify(articles, never()).saveText(any(), any(), any());
 	}
 
 	@Test

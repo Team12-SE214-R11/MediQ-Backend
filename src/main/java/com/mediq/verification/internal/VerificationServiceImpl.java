@@ -267,7 +267,7 @@ public class VerificationServiceImpl implements VerificationService {
 			UploadedFile file = uploaded.get(i);
 			String field = "certificateFiles[" + i + "]";
 			try {
-				ProcessedImage image = ImageVariantProcessor.process(file.content());
+				ProcessedImage image = ImageVariantProcessor.processOriginalOnly(file.content());
 				String key = "licenses/" + UUID.randomUUID() + "." + image.type().extension();
 				valid.add(new ValidFile(key, file.filename(), image));
 			}

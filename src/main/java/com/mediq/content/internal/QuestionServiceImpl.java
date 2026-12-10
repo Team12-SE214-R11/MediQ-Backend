@@ -101,10 +101,8 @@ public class QuestionServiceImpl implements QuestionService {
 	@Override
 	@Transactional
 	public QuestionDetail edit(UUID editorId, UUID questionId, SaveQuestionRequest request) {
-		Question question = questions.lockActiveById(questionId).orElseThrow(AppException::notFound);
-		if (!question.getAuthorId().equals(editorId)) {
-			throw AppException.notOwner();
-		}
+		// Ownership was checked before the call (OwnershipChecker, 403 NOT_OWNER); the lock only serialises edits.
+		questions.lockActiveById(questionId).orElseThrow(AppException::notFound);
 		List<UUID> tagIds = ContentTagSupport.requireDistinct("tagIds", request.tagIds());
 		List<UUID> imageIds = ContentTagSupport.requireDistinct("imageIds", request.imageIdsOrEmpty());
 
@@ -134,9 +132,6 @@ public class QuestionServiceImpl implements QuestionService {
 	@Transactional
 	public void delete(UUID requesterId, UUID questionId) {
 		Question question = questions.lockActiveById(questionId).orElseThrow(AppException::notFound);
-		if (!question.getAuthorId().equals(requesterId)) {
-			throw AppException.notOwner();
-		}
 		question.markDeleted(Instant.now(), DeleteReason.USER_DELETED);
 		questions.saveAndFlush(question);
 		events.publishEvent(new ContentDeletedEvent(Revision.ContentType.QUESTION, questionId, requesterId,

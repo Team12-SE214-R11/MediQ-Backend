@@ -60,14 +60,14 @@ public class ArticleController {
 	}
 
 	@PutMapping("/{articleId}")
-	@PreAuthorize("hasRole('VERIFIED_DOCTOR')")
+	@PreAuthorize("hasRole('VERIFIED_DOCTOR') and hasPermission(#articleId, 'ARTICLE', 'WRITE')")
 	public ArticleDetail edit(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID articleId,
 			@Valid @RequestBody SaveArticleRequest request) {
 		return articleService.edit(UUID.fromString(jwt.getSubject()), articleId, request);
 	}
 
 	@DeleteMapping("/{articleId}")
-	@PreAuthorize("hasRole('VERIFIED_DOCTOR')")
+	@PreAuthorize("hasRole('VERIFIED_DOCTOR') and hasPermission(#articleId, 'ARTICLE', 'DELETE')")
 	public ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID articleId) {
 		articleService.delete(UUID.fromString(jwt.getSubject()), articleId);
 		return ResponseEntity.noContent().build();

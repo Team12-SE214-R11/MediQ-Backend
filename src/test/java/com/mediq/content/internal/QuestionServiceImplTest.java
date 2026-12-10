@@ -34,7 +34,6 @@ import org.springframework.context.ApplicationEventPublisher;
 class QuestionServiceImplTest {
 
 	private static final UUID AUTHOR = UUID.fromString("c33f1067-8c72-42b3-b8ec-46238902f331");
-	private static final UUID STRANGER = UUID.fromString("0f9a3a7e-4b1d-4a63-9d3c-0d9a3a7e4b1d");
 	private static final UUID QUESTION_ID = UUID.fromString("a1b2c3d4-e5f6-4a8b-9c0d-1e2f3a4b5c6d");
 	private static final SaveQuestionRequest REQUEST = new SaveQuestionRequest("Đau bụng", "Nội dung",
 			List.of(UUID.randomUUID()), null);
@@ -60,25 +59,6 @@ class QuestionServiceImplTest {
 	void setUp() {
 		service = new QuestionServiceImpl(questions, questionTags, revisions, tagSupport, imageSupport, assembler,
 				events);
-	}
-
-	@Test
-	void aStrangerCannotEditAQuestion() {
-		when(questions.lockActiveById(QUESTION_ID)).thenReturn(Optional.of(new Question(AUTHOR, "t", "b")));
-
-		assertThatThrownBy(() -> service.edit(STRANGER, QUESTION_ID, REQUEST)).isInstanceOfSatisfying(
-				AppException.class, ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_OWNER));
-		verify(revisions, never()).save(any());
-		verify(questions, never()).saveText(any(), any(), any());
-	}
-
-	@Test
-	void aStrangerCannotDeleteAQuestion() {
-		when(questions.lockActiveById(QUESTION_ID)).thenReturn(Optional.of(new Question(AUTHOR, "t", "b")));
-
-		assertThatThrownBy(() -> service.delete(STRANGER, QUESTION_ID)).isInstanceOfSatisfying(AppException.class,
-				ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_OWNER));
-		verify(events, never()).publishEvent(any(Object.class));
 	}
 
 	@Test

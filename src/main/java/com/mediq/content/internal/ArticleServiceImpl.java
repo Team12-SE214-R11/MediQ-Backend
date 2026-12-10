@@ -110,10 +110,8 @@ public class ArticleServiceImpl implements ArticleService {
 	@Transactional
 	public ArticleDetail edit(UUID editorId, UUID articleId, SaveArticleRequest request) {
 		requireVerifiedDoctor(editorId);
-		Article article = articles.lockActiveById(articleId).orElseThrow(AppException::notFound);
-		if (!article.getAuthorId().equals(editorId)) {
-			throw AppException.notOwner();
-		}
+		// Ownership was checked before the call (OwnershipChecker, 403 NOT_OWNER); the lock only serialises edits.
+		articles.lockActiveById(articleId).orElseThrow(AppException::notFound);
 		List<UUID> tagIds = ContentTagSupport.requireDistinct("tagIds", request.tagIds());
 		List<UUID> imageIds = ContentTagSupport.requireDistinct("imageIds", request.imageIdsOrEmpty());
 
@@ -144,9 +142,6 @@ public class ArticleServiceImpl implements ArticleService {
 	public void delete(UUID requesterId, UUID articleId) {
 		requireVerifiedDoctor(requesterId);
 		Article article = articles.lockActiveById(articleId).orElseThrow(AppException::notFound);
-		if (!article.getAuthorId().equals(requesterId)) {
-			throw AppException.notOwner();
-		}
 		article.markDeleted(Instant.now(), DeleteReason.USER_DELETED);
 		articles.saveAndFlush(article);
 		events.publishEvent(new ContentDeletedEvent(Revision.ContentType.ARTICLE, articleId, requesterId,

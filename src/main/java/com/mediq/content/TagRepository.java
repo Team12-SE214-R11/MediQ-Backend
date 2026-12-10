@@ -26,4 +26,29 @@ public interface TagRepository extends JpaRepository<Tag, UUID> {
 			""")
 	Page<Tag> searchActive(@Param("q") String q, Pageable pageable);
 
+	/**
+	 * Active tags for {@code GET /search}: the name contains {@code likeText} (LIKE wildcards escaped by {@code !}),
+	 * ignoring case and diacritics, or resembles {@code q} through the trigram index (a typo). Best match first.
+	 */
+	@Query(value = """
+			select t.id as id,
+			       cast(case when fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!' then 0.1 else 0.0 end
+			            + 0.2 * similarity(fn_unaccent_immutable(lower(t.name)), fn_unaccent_immutable(lower(:q)))
+			            as double precision) as relevance
+			from tags t
+			where t.deleted_at is null
+			  and (fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+			       or fn_unaccent_immutable(lower(t.name)) % fn_unaccent_immutable(lower(:q)))
+			order by relevance desc, t.name asc, t.id asc
+			""",
+			countQuery = """
+			select count(*)
+			from tags t
+			where t.deleted_at is null
+			  and (fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+			       or fn_unaccent_immutable(lower(t.name)) % fn_unaccent_immutable(lower(:q)))
+			""",
+			nativeQuery = true)
+	Page<SearchRow> searchRanked(@Param("q") String q, @Param("likeText") String likeText, Pageable pageable);
+
 }

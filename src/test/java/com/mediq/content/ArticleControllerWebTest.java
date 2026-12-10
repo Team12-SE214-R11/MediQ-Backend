@@ -1,7 +1,9 @@
 package com.mediq.content;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -21,6 +23,7 @@ import com.mediq.content.dto.ArticleDetail;
 import com.mediq.content.entity.ContentStatus;
 import com.mediq.security.AccountRevocationLookup;
 import com.mediq.security.JwtTokenProvider;
+import com.mediq.security.OwnershipChecker;
 import com.mediq.security.RefreshCookieFactory;
 import com.mediq.security.Role;
 import com.mediq.security.SecurityConfig;
@@ -58,8 +61,13 @@ class ArticleControllerWebTest {
 	@MockitoBean
 	private AccountRevocationLookup accountRevocationLookup;
 
+	@MockitoBean
+	private OwnershipChecker ownershipChecker;
+
 	@BeforeEach
 	void stubActiveAccountLookup() {
+		when(ownershipChecker.supports("ARTICLE")).thenReturn(true);
+		when(ownershipChecker.findOwnerId(ARTICLE_ID)).thenReturn(Optional.of(ME));
 		when(accountRevocationLookup.findAuthState(any()))
 			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(true, null)));
 	}
@@ -120,6 +128,32 @@ class ArticleControllerWebTest {
 		mvc.perform(delete("/api/v1/articles/" + ARTICLE_ID).with(as(ME, Role.VERIFIED_DOCTOR)))
 			.andExpect(status().isNoContent());
 		verify(articleService).delete(ME, ARTICLE_ID);
+	}
+
+	@Test
+	void anotherAuthorGets403NotOwnerBeforeTheServiceRuns() throws Exception {
+		UUID stranger = UUID.fromString("0f9a3a7e-4b1d-4a63-9d3c-0d9a3a7e4b1d");
+
+		mvc.perform(delete("/api/v1/articles/" + ARTICLE_ID).with(as(stranger, Role.VERIFIED_DOCTOR)))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("NOT_OWNER"));
+		mvc.perform(put("/api/v1/articles/" + ARTICLE_ID).with(as(stranger, Role.VERIFIED_DOCTOR))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(BODY))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("NOT_OWNER"));
+		verify(articleService, never()).delete(any(), any());
+		verify(articleService, never()).edit(any(), any(), any());
+	}
+
+	@Test
+	void aMissingOrDeletedResourceGets404() throws Exception {
+		when(ownershipChecker.findOwnerId(ARTICLE_ID)).thenReturn(Optional.empty());
+
+		mvc.perform(delete("/api/v1/articles/" + ARTICLE_ID).with(as(ME, Role.VERIFIED_DOCTOR)))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+		verifyNoInteractions(articleService);
 	}
 
 }

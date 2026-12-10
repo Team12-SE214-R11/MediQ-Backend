@@ -11,6 +11,7 @@ import java.util.UUID;
 import com.mediq.content.ArticleRepository;
 import com.mediq.content.QuestionRepository;
 import com.mediq.content.SearchRow;
+import com.mediq.content.TagRepository;
 import com.mediq.content.entity.Question;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,9 @@ class ContentRepositoryIntegrationTest {
 
 	@Autowired
 	private ArticleRepository articles;
+
+	@Autowired
+	private TagRepository tags;
 
 	@Autowired
 	private EntityManager entityManager;
@@ -103,6 +107,36 @@ class ContentRepositoryIntegrationTest {
 	}
 
 	@Test
+	void aMisspelledKeywordStillFindsTheTitleThroughTrigramWordSimilarity() {
+		UUID author = insertAccount();
+		UUID hit = insertQuestion(author, "Tăng huyết áp ở người lớn tuổi", "Tôi hay chóng mặt.", Instant.now());
+		insertQuestion(author, "Chăm sóc da mùa khô", "Dưỡng ẩm mỗi ngày.", Instant.now());
+
+		var page = questions.search("tang huyat ap", "tang huyat ap", PageRequest.of(0, 20));
+
+		assertThat(page.getContent()).extracting(SearchRow::getId).containsExactly(hit);
+		assertThat(page.getContent().get(0).getRelevance()).isPositive();
+	}
+
+	@Test
+	void tagsAreRankedAndMatchedWithoutDiacriticsOrWithATypo() {
+		UUID heart = UUID.randomUUID();
+		UUID skin = UUID.randomUUID();
+		UUID gone = UUID.randomUUID();
+		sql.update("insert into tags (id, name) values (?, 'Tim mạch')", heart);
+		sql.update("insert into tags (id, name) values (?, 'Da liễu')", skin);
+		sql.update("insert into tags (id, name, deleted_at) values (?, 'Tim mạch cũ', now())", gone);
+
+		assertThat(tags.searchRanked("tim mach", "tim mach", PageRequest.of(0, 20)).getContent())
+			.extracting(SearchRow::getId)
+			.containsExactly(heart);
+		assertThat(tags.searchRanked("tim mahc", "tim mahc", PageRequest.of(0, 20)).getContent())
+			.extracting(SearchRow::getId)
+			.containsExactly(heart);
+		assertThat(tags.searchRanked("%", "!%", PageRequest.of(0, 20)).getContent()).isEmpty();
+	}
+
+	@Test
 	void likeWildcardsInTheKeywordAreLiteral() {
 		UUID author = insertAccount();
 		insertQuestion(author, "Đau đầu", "Nội dung", Instant.now());
@@ -121,8 +155,10 @@ class ContentRepositoryIntegrationTest {
 			inserted.add(insertQuestion(author, "Câu hỏi " + i, "Nội dung", tie));
 		}
 		insertQuestion(author, "Câu hỏi cũ", "Nội dung", tie.minusSeconds(60));
+		// The whole active feed, not only this test's rows: the walk must also be exact when other rows (for example
+		// the dev seed) share the table.
 		List<UUID> expected = sql.queryForList(
-				"select id from questions where author_id = ? order by created_at desc, id desc", UUID.class, author);
+				"select id from questions where deleted_at is null order by created_at desc, id desc", UUID.class);
 
 		List<UUID> seen = new ArrayList<>();
 		List<Question> page = questions.findFeed(Limit.of(2));

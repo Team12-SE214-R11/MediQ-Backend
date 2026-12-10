@@ -5,13 +5,19 @@ import java.util.UUID;
 
 import com.mediq.common.api.AuthorSummary;
 
-/** A question or article found by full-text search (API-SOC-22, categories QUESTIONS and ARTICLES). */
+/**
+ * One result of {@code GET /search} (API-SOC-22). A question or article carries its author and tags. A doctor
+ * ({@code id} is the account id) has the display name as {@code title} and "title · specialty · workplace" as
+ * {@code excerpt}. A tag has only its name.
+ */
 public record SearchHit(ResultType resultType, UUID id, double relevanceScore, String title, String excerpt,
 		AuthorSummary author, List<TagSummary> tags) {
 
 	public enum ResultType {
 		QUESTION,
-		ARTICLE
+		ARTICLE,
+		DOCTOR,
+		TAG
 	}
 
 }
