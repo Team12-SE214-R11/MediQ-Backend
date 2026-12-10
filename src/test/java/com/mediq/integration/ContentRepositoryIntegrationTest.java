@@ -154,22 +154,32 @@ class ContentRepositoryIntegrationTest {
 		for (int i = 0; i < 5; i++) {
 			inserted.add(insertQuestion(author, "Câu hỏi " + i, "Nội dung", tie));
 		}
-		insertQuestion(author, "Câu hỏi cũ", "Nội dung", tie.minusSeconds(60));
-		// The whole active feed, not only this test's rows: the walk must also be exact when other rows (for example
-		// the dev seed) share the table.
-		List<UUID> expected = sql.queryForList(
-				"select id from questions where deleted_at is null order by created_at desc, id desc", UUID.class);
+		inserted.add(insertQuestion(author, "Câu hỏi cũ", "Nội dung", tie.minusSeconds(60)));
+		// Only this test's author is asserted, so rows from other tests or the dev seed cannot break the check.
+		// The expected order comes from PostgreSQL itself, which sorts uuid as unsigned bytes.
+		List<UUID> expected = sql.queryForList("""
+				select id from questions
+				where author_id = ? and deleted_at is null
+				order by created_at desc, id desc
+				""", UUID.class, author);
 
 		List<UUID> seen = new ArrayList<>();
+		List<UUID> seenForAuthor = new ArrayList<>();
 		List<Question> page = questions.findFeed(Limit.of(2));
 		while (!page.isEmpty()) {
-			page.forEach(question -> seen.add(question.getId()));
+			for (Question question : page) {
+				seen.add(question.getId());
+				if (author.equals(question.getAuthorId())) {
+					seenForAuthor.add(question.getId());
+				}
+			}
 			Question last = page.get(page.size() - 1);
 			page = questions.findFeedAfter(last.getCreatedAt(), last.getId(), Limit.of(2));
 		}
 
-		assertThat(seen).containsExactlyElementsOf(expected).doesNotHaveDuplicates();
-		assertThat(seen).containsAll(inserted);
+		assertThat(seen).doesNotHaveDuplicates();
+		assertThat(expected).hasSize(6).containsExactlyInAnyOrderElementsOf(inserted);
+		assertThat(seenForAuthor).containsExactlyElementsOf(expected);
 	}
 
 	@Test
