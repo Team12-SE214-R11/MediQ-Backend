@@ -29,11 +29,11 @@ import org.springframework.web.bind.annotation.RestController;
 @PreAuthorize("hasRole('ADMIN')")
 public class AdminReportController {
 
-	private final ReportService reportService;
+	private final AdminReportService adminReportService;
 
-	/** Creates the controller backed by {@link ReportService}. */
-	public AdminReportController(ReportService reportService) {
-		this.reportService = reportService;
+	/** Creates the controller backed by {@link AdminReportService}. */
+	public AdminReportController(AdminReportService adminReportService) {
+		this.adminReportService = adminReportService;
 	}
 
 	/** Lists reports in the moderation queue filtered by optional criteria (API-ADM-02). */
@@ -42,47 +42,50 @@ public class AdminReportController {
 			@RequestParam(required = false) Report.Status status,
 			@RequestParam(required = false) Report.TargetType targetType,
 			@RequestParam(required = false) UUID relatedUserId) {
-		return reportService.listReports(query, status, targetType, relatedUserId);
+		return adminReportService.listReports(query, status, targetType, relatedUserId);
 	}
 
 	/** Loads full administrative detail, audit history, and target context for a report (API-ADM-03). */
 	@GetMapping("/{reportId}")
 	public ReportDetail getReportDetail(@PathVariable UUID reportId) {
-		return reportService.getReportDetail(reportId);
+		return adminReportService.getReportDetail(reportId);
 	}
 
 	/** Lists {@code CONFIRMED} images attached to an active reported content item (API-ADM-08). */
 	@GetMapping("/{reportId}/images")
 	public ReportedImagesResponse getReportedImages(@PathVariable UUID reportId) {
-		return reportService.getReportedImages(reportId);
+		return adminReportService.getReportedImages(reportId);
 	}
 
 	/** Transitions a {@code PENDING} report to {@code REVIEWING} (API-ADM-04). */
 	@PostMapping("/{reportId}/review")
 	public ReportTransitionResponse startReview(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID reportId,
 			HttpServletRequest httpRequest) {
-		return reportService.startReview(UUID.fromString(jwt.getSubject()), reportId, httpRequest.getRemoteAddr());
+		return adminReportService.startReview(UUID.fromString(jwt.getSubject()), reportId, httpRequest.getRemoteAddr());
 	}
 
 	/** Transitions a {@code REVIEWING} report to {@code RESOLVED} (API-ADM-05). */
 	@PostMapping("/{reportId}/resolve")
 	public ReportTransitionResponse resolveReport(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID reportId,
 			HttpServletRequest httpRequest) {
-		return reportService.resolveReport(UUID.fromString(jwt.getSubject()), reportId, httpRequest.getRemoteAddr());
+		return adminReportService.resolveReport(UUID.fromString(jwt.getSubject()), reportId,
+				httpRequest.getRemoteAddr());
 	}
 
 	/** Transitions a {@code REVIEWING} report to {@code REJECTED} (API-ADM-06). */
 	@PostMapping("/{reportId}/reject")
 	public ReportTransitionResponse rejectReport(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID reportId,
 			HttpServletRequest httpRequest) {
-		return reportService.rejectReport(UUID.fromString(jwt.getSubject()), reportId, httpRequest.getRemoteAddr());
+		return adminReportService.rejectReport(UUID.fromString(jwt.getSubject()), reportId,
+				httpRequest.getRemoteAddr());
 	}
 
 	/** Reopens a {@code REJECTED} report back to {@code REVIEWING} (API-ADM-07). */
 	@PostMapping("/{reportId}/reopen")
 	public ReportTransitionResponse reopenReport(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID reportId,
 			HttpServletRequest httpRequest) {
-		return reportService.reopenReport(UUID.fromString(jwt.getSubject()), reportId, httpRequest.getRemoteAddr());
+		return adminReportService.reopenReport(UUID.fromString(jwt.getSubject()), reportId,
+				httpRequest.getRemoteAddr());
 	}
 
 }

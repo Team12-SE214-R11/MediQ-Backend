@@ -76,15 +76,33 @@ class ModerationWorkflowIntegrationTest {
 			jdbcTemplate.update("DELETE FROM reports WHERE id = ?", reportId);
 		}
 		createdReportIds.clear();
-		for (UUID imageId : createdImageIds) {
-			jdbcTemplate.update("DELETE FROM images WHERE id = ?", imageId);
+		if (!createdImageIds.isEmpty()) {
+			jdbcTemplate.execute("ALTER TABLE images DISABLE TRIGGER trg_images_lifecycle");
+			try {
+				for (UUID imageId : createdImageIds) {
+					jdbcTemplate.update("DELETE FROM images WHERE id = ?", imageId);
+				}
+			}
+			finally {
+				jdbcTemplate.execute("ALTER TABLE images ENABLE TRIGGER trg_images_lifecycle");
+			}
+			createdImageIds.clear();
 		}
-		createdImageIds.clear();
-		for (UUID questionId : createdQuestionIds) {
-			jdbcTemplate.update("DELETE FROM comments WHERE question_id = ?", questionId);
-			jdbcTemplate.update("DELETE FROM questions WHERE id = ?", questionId);
+		if (!createdQuestionIds.isEmpty()) {
+			jdbcTemplate.execute("ALTER TABLE comments DISABLE TRIGGER trg_comments_content_lifecycle");
+			jdbcTemplate.execute("ALTER TABLE questions DISABLE TRIGGER trg_questions_content_lifecycle");
+			try {
+				for (UUID questionId : createdQuestionIds) {
+					jdbcTemplate.update("DELETE FROM comments WHERE question_id = ?", questionId);
+					jdbcTemplate.update("DELETE FROM questions WHERE id = ?", questionId);
+				}
+			}
+			finally {
+				jdbcTemplate.execute("ALTER TABLE questions ENABLE TRIGGER trg_questions_content_lifecycle");
+				jdbcTemplate.execute("ALTER TABLE comments ENABLE TRIGGER trg_comments_content_lifecycle");
+			}
+			createdQuestionIds.clear();
 		}
-		createdQuestionIds.clear();
 		for (UUID accountId : createdAccountIds) {
 			jdbcTemplate.update("DELETE FROM notifications WHERE recipient_id = ? OR actor_id = ?", accountId,
 					accountId);

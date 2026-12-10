@@ -61,6 +61,9 @@ class ReportAndModerationControllersWebTest {
 	private ReportService reportService;
 
 	@MockitoBean
+	private AdminReportService adminReportService;
+
+	@MockitoBean
 	private ContentRemovalService contentRemovalService;
 
 	@MockitoBean
@@ -111,7 +114,7 @@ class ReportAndModerationControllersWebTest {
 			.andExpect(status().isForbidden())
 			.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
 
-		verifyNoInteractions(reportService, contentRemovalService, adminDashboardService);
+		verifyNoInteractions(reportService, adminReportService, contentRemovalService, adminDashboardService);
 	}
 
 	@Test
@@ -162,7 +165,7 @@ class ReportAndModerationControllersWebTest {
 
 		ReportSummary summary = new ReportSummary(reportId, TargetType.QUESTION, targetId, "Excerpt", "Reason",
 				new AuthorSummary(memberId, "lan", "Lan", null, false), now, Status.PENDING);
-		when(reportService.listReports(new PageQuery(1, 20), Status.PENDING, TargetType.QUESTION, null))
+		when(adminReportService.listReports(new PageQuery(1, 20), Status.PENDING, TargetType.QUESTION, null))
 			.thenReturn(new PaginationResponse<>(List.of(summary), 1, 20, 1, 1));
 
 		mvc.perform(get("/api/v1/admin/reports?status=PENDING&targetType=QUESTION").with(bearerFor(Role.ADMIN)))
@@ -171,20 +174,20 @@ class ReportAndModerationControllersWebTest {
 			.andExpect(jsonPath("$.items[0].status").value("PENDING"));
 
 		UUID imageId = UUID.randomUUID();
-		when(reportService.getReportedImages(reportId)).thenReturn(new ReportedImagesResponse(List.of(
+		when(adminReportService.getReportedImages(reportId)).thenReturn(new ReportedImagesResponse(List.of(
 				new ImageInfo(imageId, "https://cdn/orig.jpg", "https://cdn/disp.webp", "https://cdn/thumb.webp"))));
 
 		mvc.perform(get("/api/v1/admin/reports/{id}/images", reportId).with(bearerFor(Role.ADMIN)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.images[0].imageId").value(imageId.toString()));
 
-		when(reportService.startReview(eq(adminId), eq(reportId), any()))
+		when(adminReportService.startReview(eq(adminId), eq(reportId), any()))
 			.thenReturn(new ReportTransitionResponse(reportId, Status.REVIEWING, now));
 		mvc.perform(post("/api/v1/admin/reports/{id}/review", reportId).with(bearerFor(Role.ADMIN)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("REVIEWING"));
 
-		verify(reportService).startReview(eq(adminId), eq(reportId), any());
+		verify(adminReportService).startReview(eq(adminId), eq(reportId), any());
 	}
 
 	@Test
