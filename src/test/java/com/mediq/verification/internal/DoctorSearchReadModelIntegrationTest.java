@@ -1,4 +1,4 @@
-package com.mediq.social.internal;
+package com.mediq.verification.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

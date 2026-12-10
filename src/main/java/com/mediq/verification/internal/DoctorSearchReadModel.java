@@ -1,4 +1,4 @@
-package com.mediq.social.internal;
+package com.mediq.verification.internal;
 
 import java.util.List;
 import java.util.UUID;
