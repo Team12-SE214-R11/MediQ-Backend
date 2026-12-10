@@ -1,5 +1,6 @@
 package com.mediq.content;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -57,4 +58,31 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 			  and image.deletedAt is null
 			""")
 	List<Image> findByOwnerTypeAndOwnerId(@Param("ownerType") Image.OwnerType ownerType, @Param("ownerId") UUID ownerId);
+
+	@Query(value = """
+			select i.* from images i
+			left join lateral (
+				select r.image_ids from revisions r
+				where r.content_type = 'COMMENT' and r.content_id = i.owner_id
+				order by r.number desc limit 1
+			) revision on true
+			where i.owner_type = 'COMMENT' and i.owner_id in (:commentIds)
+			  and i.status = 'CONFIRMED' and i.deleted_at is null
+			order by i.owner_id, array_position(revision.image_ids, i.id) nulls last, i.uploaded_at, i.id
+			""", nativeQuery = true)
+	List<Image> findConfirmedForComments(@Param("commentIds") Collection<UUID> commentIds);
+
+	@Query("""
+			select i.id as id, i.originalKey as originalKey, i.displayKey as displayKey, i.thumbnailKey as thumbnailKey
+			from Image i where i.id in :ids and i.uploaderId = :uploaderId
+			  and i.status = com.mediq.content.entity.Image.Status.PENDING and i.ownerId is null
+			""")
+	List<PendingKeys> findPendingKeys(@Param("uploaderId") UUID uploaderId, @Param("ids") Collection<UUID> ids);
+
+	interface PendingKeys {
+		UUID getId();
+		String getOriginalKey();
+		String getDisplayKey();
+		String getThumbnailKey();
+	}
 }
