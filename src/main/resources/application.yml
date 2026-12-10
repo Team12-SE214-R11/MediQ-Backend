@@ -55,6 +55,9 @@ spring:
           starttls:
             enable: ${SPRING_MAIL_STARTTLS:false}
 
+server:
+  forward-headers-strategy: framework
+
 management:
   endpoints:
     web:

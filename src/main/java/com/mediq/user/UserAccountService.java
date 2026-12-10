@@ -33,6 +33,9 @@ public interface UserAccountService {
 	/** Loads a non-deleted account summary by ID for verification workflows. */
 	Optional<AccountAuthView> findActiveOrSuspendedById(UUID accountId);
 
+	/** Locks the non-deleted account in the caller's transaction before committing an account-scoped write. */
+	Optional<AccountAuthView> lockActiveOrSuspendedById(UUID accountId);
+
 	/** Loads credential, lockout, and 2FA state by normalized email for sign-in and password recovery. */
 	Optional<AccountCredentialView> findCredentialsByEmail(String normalizedEmail);
 

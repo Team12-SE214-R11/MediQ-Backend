@@ -1,6 +1,7 @@
 package com.mediq.security;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
@@ -30,6 +31,7 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 
 	private static final Logger log = LoggerFactory.getLogger(JwtBlacklistFilter.class);
 	private static final String ACTIVE_STATUS = "ACTIVE";
+	private static final Duration CACHE_MISS_TTL = Duration.ofSeconds(30);
 
 	private final TokenRevocationStore tokenRevocationStore;
 
@@ -109,7 +111,7 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 	private AccountRevocationLookup.AccountAuthState loadAndCacheAuthState(UUID accountId) {
 		AccountRevocationLookup.AccountAuthState loaded = accountRevocationLookup.findAuthState(accountId)
 			.orElseGet(() -> new AccountRevocationLookup.AccountAuthState(false, null));
-		tokenRevocationStore.cacheAuthState(accountId, loaded);
+		tokenRevocationStore.cacheAuthStateIfAbsent(accountId, loaded, CACHE_MISS_TTL);
 		return loaded;
 	}
 

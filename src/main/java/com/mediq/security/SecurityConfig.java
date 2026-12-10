@@ -10,7 +10,6 @@ import tools.jackson.databind.json.JsonMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.access.expression.method.DefaultMethodSecurityExpressionHandler;
 import org.springframework.security.access.expression.method.MethodSecurityExpressionHandler;
@@ -48,6 +47,14 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 public class SecurityConfig {
 
 	private static final String AUTH_PREFIX = ApiWebConfig.API_PREFIX + "/auth";
+
+	private static final String IMAGES_ROUTE = ApiWebConfig.API_PREFIX + "/images";
+
+	private static final String IMAGE_PREVIEW_ROUTE = IMAGES_ROUTE + "/{id}/preview/{variant}";
+
+	private static final String PUBLIC_CONTENT_MEDIA_ROUTE = "/media/content/**";
+
+	private static final String[] IMAGE_AUTHOR_ROLES = { Role.NORMAL_USER.name(), Role.VERIFIED_DOCTOR.name() };
 
 	static final String[] PUBLIC_AUTH_ANONYMOUS_ONLY_POST_ROUTES = { AUTH_PREFIX + "/register",
 			AUTH_PREFIX + "/verify-email", AUTH_PREFIX + "/resend-verification", AUTH_PREFIX + "/login",
@@ -121,7 +128,7 @@ public class SecurityConfig {
 	CorsConfigurationSource corsConfigurationSource(SecurityProperties properties) {
 		CorsConfiguration config = new CorsConfiguration();
 		config.setAllowedOrigins(properties.cors().allowedOrigins());
-		config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+		config.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
 		config.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE));
 		config.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER));
 		config.setAllowCredentials(true);
@@ -146,7 +153,15 @@ public class SecurityConfig {
 				.permitAll()
 				.requestMatchers(HttpMethod.POST, PUBLIC_AUTH_POST_ROUTES)
 				.permitAll()
-				.requestMatchers(HttpMethod.GET, ApiWebConfig.API_PREFIX + "/images/**")
+				.requestMatchers(HttpMethod.POST, IMAGES_ROUTE)
+				.hasAnyRole(IMAGE_AUTHOR_ROLES)
+				.requestMatchers(HttpMethod.GET, IMAGE_PREVIEW_ROUTE)
+				.hasAnyRole(IMAGE_AUTHOR_ROLES)
+				.requestMatchers(HttpMethod.HEAD, IMAGE_PREVIEW_ROUTE)
+				.hasAnyRole(IMAGE_AUTHOR_ROLES)
+				.requestMatchers(HttpMethod.GET, IMAGES_ROUTE + "/**", PUBLIC_CONTENT_MEDIA_ROUTE)
+				.permitAll()
+				.requestMatchers(HttpMethod.HEAD, PUBLIC_CONTENT_MEDIA_ROUTE)
 				.permitAll()
 				.requestMatchers(PUBLIC_DOCS_AND_HEALTH_ROUTES)
 				.permitAll()

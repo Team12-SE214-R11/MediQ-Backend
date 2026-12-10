@@ -1,10 +1,12 @@
 package com.mediq.common.storage;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
+import io.minio.GetObjectArgs;
 import io.minio.ListObjectsArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
@@ -26,8 +28,7 @@ public class MinioStorageAdapter implements StorageAdapter {
 	private final String publicBaseUrl;
 
 	/**
-	 * @param publicBaseUrl address under which the bucket root is reachable by browsers; Nginx maps
-	 *        {@code /media/} to the bucket in production
+	 * @param publicBaseUrl browser-facing base for public object URLs; in production Nginx handles {@code /media/}
 	 */
 	public MinioStorageAdapter(MinioClient minioClient,
 			@Value("${mediq.storage.public-base-url}") String publicBaseUrl) {
@@ -48,6 +49,16 @@ public class MinioStorageAdapter implements StorageAdapter {
 		}
 		catch (Exception ex) {
 			throw new StorageException("Could not store object " + key, ex);
+		}
+	}
+
+	@Override
+	public InputStream openPublic(String key) {
+		try {
+			return minioClient.getObject(GetObjectArgs.builder().bucket(PUBLIC_BUCKET).object(key).build());
+		}
+		catch (Exception ex) {
+			throw new StorageException("Could not read object " + key, ex);
 		}
 	}
 

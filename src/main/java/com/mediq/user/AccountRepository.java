@@ -6,12 +6,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import jakarta.persistence.LockModeType;
+
 import com.mediq.security.Role;
 import com.mediq.user.entity.Account;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -32,6 +35,9 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
 	/** Returns an offset page of all non-deleted accounts (including {@code ADMIN}) for admin management. */
 	Page<Account> findByDeletedAtIsNull(Pageable pageable);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	Optional<Account> findForUpdateByIdAndDeletedAtIsNull(UUID id);
 
 	/** Loads a non-deleted account matching {@code role} (used for the singleton {@code ADMIN}). */
 	Optional<Account> findFirstByRoleAndDeletedAtIsNull(Role role);

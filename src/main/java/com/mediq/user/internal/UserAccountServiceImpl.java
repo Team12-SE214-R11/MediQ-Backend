@@ -120,6 +120,12 @@ public class UserAccountServiceImpl implements UserAccountService {
 		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toAuthView);
 	}
 
+	@Override
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Optional<AccountAuthView> lockActiveOrSuspendedById(UUID accountId) {
+		return accountRepository.findForUpdateByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toAuthView);
+	}
+
 	/** Loads full authentication credentials and lockout state by normalized email. */
 	@Override
 	@Transactional(readOnly = true)
