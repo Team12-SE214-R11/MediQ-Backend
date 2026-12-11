@@ -177,7 +177,7 @@ class ModerationWorkflowIntegrationTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.images[0].imageId").value(image.getId().toString()));
 
-		// 6. Workflow: PENDING -> REVIEWING -> REJECTED -> REVIEWING (reopen) -> RESOLVED
+		// 6. Workflow: PENDING -> REVIEWING -> REJECTED -> REVIEWING (reopen) -> REJECTED -> REVIEWING -> RESOLVED
 		mvc.perform(post("/api/v1/admin/reports/{id}/resolve", reportId).header("Authorization", "Bearer " + adminToken))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("INVALID_REPORT_STATE"));
@@ -194,23 +194,33 @@ class ModerationWorkflowIntegrationTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("REVIEWING"));
 
+		mvc.perform(post("/api/v1/admin/reports/{id}/reject", reportId).header("Authorization", "Bearer " + adminToken))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("REJECTED"));
+
+		mvc.perform(post("/api/v1/admin/reports/{id}/reopen", reportId).header("Authorization", "Bearer " + adminToken))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("REVIEWING"));
+
 		mvc.perform(post("/api/v1/admin/reports/{id}/resolve", reportId).header("Authorization", "Bearer " + adminToken))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("RESOLVED"));
 
-		// 7. Report detail reconstructs full 5-step history including reject/reopen cycle
+		// 7. Report detail reconstructs full 7-step history including repeated reject/reopen cycles
 		mvc.perform(get("/api/v1/admin/reports/{id}", reportId).header("Authorization", "Bearer " + adminToken))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.history.length()").value(5))
+			.andExpect(jsonPath("$.history.length()").value(7))
 			.andExpect(jsonPath("$.history[0].status").value("PENDING"))
 			.andExpect(jsonPath("$.history[1].status").value("REVIEWING"))
 			.andExpect(jsonPath("$.history[2].status").value("REJECTED"))
 			.andExpect(jsonPath("$.history[3].status").value("REVIEWING"))
-			.andExpect(jsonPath("$.history[4].status").value("RESOLVED"));
+			.andExpect(jsonPath("$.history[4].status").value("REJECTED"))
+			.andExpect(jsonPath("$.history[5].status").value("REVIEWING"))
+			.andExpect(jsonPath("$.history[6].status").value("RESOLVED"));
 
 		Integer notificationCount = jdbcTemplate.queryForObject(
-				"SELECT COUNT(*) FROM notifications WHERE event_id = ?", Integer.class, reportId);
-		assertThat(notificationCount).isEqualTo(5);
+				"SELECT COUNT(*) FROM notifications WHERE related_id = ?", Integer.class, question.getId());
+		assertThat(notificationCount).isEqualTo(7);
 	}
 
 	@Test

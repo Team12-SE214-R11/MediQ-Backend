@@ -143,13 +143,15 @@ public class AdminReportServiceImpl implements AdminReportService {
 		recordTransitionAudit(adminId, saved.getId(), ReportMapper.ACTION_RESOLVED, Status.REVIEWING, Status.RESOLVED,
 				ipAddress);
 
-		notifyIfAccountPresent(saved.getReporterId(), adminId, saved.getId(), NotificationType.REPORT_RESOLVED,
+		// Each transition gets its own eventId so REOPEN -> RESOLVE/REJECT cycles do not collide on uq_notifications.
+		UUID eventId = UUID.randomUUID();
+		notifyIfAccountPresent(saved.getReporterId(), adminId, eventId, NotificationType.REPORT_RESOLVED,
 				"Báo cáo đã được xử lý", "Báo cáo vi phạm bạn gửi đã được quản trị viên xử lý.",
 				ReportMapper.toRelatedType(saved.getTargetType()), saved.getTargetId());
 
 		Optional<UUID> reportedAccountId = resolveTargetOwnerForNotification(saved.getTargetType(),
 				saved.getTargetId());
-		reportedAccountId.ifPresent(recipientId -> notifyIfAccountPresent(recipientId, adminId, saved.getId(),
+		reportedAccountId.ifPresent(recipientId -> notifyIfAccountPresent(recipientId, adminId, eventId,
 				NotificationType.REPORT_AGAINST_YOU_RESOLVED, "Thông báo xử lý vi phạm",
 				"Một báo cáo liên quan đến nội dung hoặc tài khoản của bạn đã được quản trị viên xử lý.",
 				ReportMapper.toRelatedType(saved.getTargetType()), saved.getTargetId()));
@@ -168,7 +170,8 @@ public class AdminReportServiceImpl implements AdminReportService {
 		recordTransitionAudit(adminId, saved.getId(), ReportMapper.ACTION_REJECTED, Status.REVIEWING, Status.REJECTED,
 				ipAddress);
 
-		notifyIfAccountPresent(saved.getReporterId(), adminId, saved.getId(), NotificationType.REPORT_REJECTED,
+		UUID eventId = UUID.randomUUID();
+		notifyIfAccountPresent(saved.getReporterId(), adminId, eventId, NotificationType.REPORT_REJECTED,
 				"Báo cáo bị từ chối", "Báo cáo vi phạm bạn gửi không đủ cơ sở để xử lý.",
 				ReportMapper.toRelatedType(saved.getTargetType()), saved.getTargetId());
 
@@ -186,7 +189,8 @@ public class AdminReportServiceImpl implements AdminReportService {
 		recordTransitionAudit(adminId, saved.getId(), ReportMapper.ACTION_REOPENED, Status.REJECTED, Status.REVIEWING,
 				ipAddress);
 
-		notifyIfAccountPresent(saved.getReporterId(), adminId, saved.getId(), NotificationType.REPORT_REOPENED,
+		UUID eventId = UUID.randomUUID();
+		notifyIfAccountPresent(saved.getReporterId(), adminId, eventId, NotificationType.REPORT_REOPENED,
 				"Báo cáo được xem xét lại", "Báo cáo vi phạm bạn gửi đã được quản trị viên mở lại để xem xét.",
 				ReportMapper.toRelatedType(saved.getTargetType()), saved.getTargetId());
 
@@ -207,12 +211,12 @@ public class AdminReportServiceImpl implements AdminReportService {
 				Map.of("fromStatus", fromStatus.name(), "toStatus", toStatus.name()), ipAddress);
 	}
 
-	private void notifyIfAccountPresent(UUID recipientId, UUID actorId, UUID reportId, NotificationType type,
+	private void notifyIfAccountPresent(UUID recipientId, UUID actorId, UUID eventId, NotificationType type,
 			String title, String summary, NotificationRelatedType relatedType, UUID relatedId) {
 		if (userAccountService.findActiveOrSuspendedById(recipientId).isEmpty()) {
 			return;
 		}
-		notificationService.send(recipientId, actorId, reportId, type, title, summary, relatedType, relatedId);
+		notificationService.send(recipientId, actorId, eventId, type, title, summary, relatedType, relatedId);
 	}
 
 	private Optional<UUID> resolveTargetOwnerForNotification(TargetType targetType, UUID targetId) {
