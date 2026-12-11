@@ -1,5 +1,7 @@
 package com.mediq.audit;
 
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -17,5 +19,19 @@ public interface AuditLogService {
 	 * @param targetId internal id of the target; never put personal data in the audit trail (BR-23)
 	 */
 	void record(UUID actorId, String action, String targetType, UUID targetId);
+
+	/**
+	 * Records one action with its context. Same rules as {@link #record(UUID, String, String, UUID)}.
+	 *
+	 * @param metadata internal ids, versions and timestamps that explain the action; no personal data (BR-23)
+	 */
+	void record(UUID actorId, String action, String targetType, UUID targetId, Map<String, Object> metadata);
+
+	/**
+	 * The newest rows an actor wrote for one action on one target, newest first, at most {@code limit}.
+	 *
+	 * @return the rows with their metadata; empty when there are none
+	 */
+	List<AuditEntry> findRecent(UUID actorId, String action, String targetType, UUID targetId, int limit);
 
 }

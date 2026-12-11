@@ -56,10 +56,18 @@ public class AuditLog {
 	 * @param targetType UPPER_SNAKE_CASE, for example {@code ACCOUNT}
 	 */
 	public AuditLog(UUID actorId, String action, String targetType, UUID targetId) {
+		this(actorId, action, targetType, targetId, Map.of());
+	}
+
+	/**
+	 * @param metadata context of the action; internal ids, versions and timestamps only, never personal data (BR-23)
+	 */
+	public AuditLog(UUID actorId, String action, String targetType, UUID targetId, Map<String, Object> metadata) {
 		this.actorId = actorId;
 		this.action = action;
 		this.targetType = targetType;
 		this.targetId = targetId;
+		this.metadata = new HashMap<>(metadata);
 	}
 
 	public UUID getId() {
