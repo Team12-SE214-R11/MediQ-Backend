@@ -95,6 +95,14 @@ class SearchControllerWebTest {
 	}
 
 	@Test
+	void usersIsAKnownCategory() throws Exception {
+		when(searchService.search(eq("minh"), eq(SearchCategory.USERS), any(PageQuery.class))).thenReturn(empty());
+
+		mvc.perform(get("/api/v1/search").param("q", "minh").param("category", "USERS")
+			.with(as(ME, Role.NORMAL_USER))).andExpect(status().isOk());
+	}
+
+	@Test
 	void aKeywordOfTwoHundredCharactersIsAccepted() throws Exception {
 		String q = "x".repeat(200);
 		when(searchService.search(eq(q), eq(SearchCategory.ALL), any(PageQuery.class))).thenReturn(empty());

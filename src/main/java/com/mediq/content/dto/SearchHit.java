@@ -14,9 +14,10 @@ import com.mediq.common.api.AuthorSummary;
  * <li>QUESTION and ARTICLE: {@code title}, {@code excerpt}, {@code author}, {@code tags}, {@code createdAt}.</li>
  * <li>DOCTOR ({@code id} is the account id): {@code username}, {@code displayName}, {@code avatarUrl},
  * {@code verifiedDoctor}, {@code suspended}, {@code specialty}, {@code createdAt}.</li>
+ * <li>USER ({@code id} is the account id): {@code username}, {@code displayName}, {@code avatarUrl},
+ * {@code verifiedDoctor}, {@code suspended}, {@code createdAt}; {@code specialty} is null.</li>
  * <li>TAG: {@code tagName}, {@code createdAt}.</li>
  * </ul>
- * The USER kind of the contract is not searched yet, so it is not in {@link ResultType}.
  */
 @JsonInclude(value = JsonInclude.Include.ALWAYS, content = JsonInclude.Include.ALWAYS)
 public record SearchHit(ResultType resultType, UUID id, double relevanceScore, String title, String excerpt,
@@ -27,6 +28,7 @@ public record SearchHit(ResultType resultType, UUID id, double relevanceScore, S
 		QUESTION,
 		ARTICLE,
 		DOCTOR,
+		USER,
 		TAG
 	}
 
@@ -47,6 +49,18 @@ public record SearchHit(ResultType resultType, UUID id, double relevanceScore, S
 				author == null ? null : author.username(), author == null ? null : author.displayName(),
 				author == null ? null : author.avatarUrl(), author == null ? null : author.verifiedDoctor(), false,
 				specialty, null, createdAt);
+	}
+
+	/**
+	 * A user other than an Admin. Unlike a doctor, a suspended account is listed, with {@code suspended} true.
+	 * {@code author} may be null when the account could not be loaded, and then the identity fields are null too.
+	 */
+	public static SearchHit user(UUID accountId, double relevanceScore, AuthorSummary author, boolean suspended,
+			Instant createdAt) {
+		return new SearchHit(ResultType.USER, accountId, relevanceScore, null, null, null, null,
+				author == null ? null : author.username(), author == null ? null : author.displayName(),
+				author == null ? null : author.avatarUrl(), author == null ? null : author.verifiedDoctor(), suspended,
+				null, null, createdAt);
 	}
 
 	/** A specialty tag. */

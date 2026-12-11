@@ -72,13 +72,21 @@ class DoctorSearchReadModelIntegrationTest {
 	}
 
 	@Test
-	void aNameOrSpecialtyWithoutDiacriticsFindsTheDoctor() {
+	void aNameOrUsernameWithoutDiacriticsFindsTheDoctor() {
 		UUID lan = doctor("Nguyễn Thị Lan", "Tim mạch", "Bệnh viện Chợ Rẫy");
 		doctor("Trần Văn Minh", "Da liễu", "Bệnh viện Da liễu");
 
 		assertThat(ids("nguyen thi lan")).containsExactly(lan);
-		assertThat(ids("tim mach")).containsExactly(lan);
-		assertThat(ids("cho ray")).containsExactly(lan);
+		assertThat(ids("doc." + lan)).containsExactly(lan);
+	}
+
+	@Test
+	void theSpecialtyAndTheWorkplaceAreNotSearched() {
+		doctor("Nguyễn Thị Lan", "Tim mạch", "Bệnh viện Chợ Rẫy");
+
+		// API-SOC-22 searches only the username and the display name of a doctor.
+		assertThat(ids("tim mach")).isEmpty();
+		assertThat(ids("cho ray")).isEmpty();
 	}
 
 	@Test
@@ -98,7 +106,7 @@ class DoctorSearchReadModelIntegrationTest {
 		sql.update("update accounts set role = 'NORMAL_USER' where id = ?", revoked);
 		UUID visible = doctor("Bác sĩ Hiện", "Tim mạch", "BV D");
 
-		assertThat(ids("tim mach")).containsExactly(visible);
+		assertThat(ids("bac si")).containsExactly(visible);
 	}
 
 	@Test
@@ -108,7 +116,7 @@ class DoctorSearchReadModelIntegrationTest {
 		doctor("Bác sĩ Ba", "Tim mạch", "BV C");
 
 		assertThat(model.searchDoctors("%", "!%", PageRequest.of(0, 20)).getContent()).isEmpty();
-		var page = model.searchDoctors("tim mach", "tim mach", PageRequest.of(0, 2));
+		var page = model.searchDoctors("bac si", "bac si", PageRequest.of(0, 2));
 		assertThat(page.getContent()).hasSize(2);
 		assertThat(page.getTotalElements()).isEqualTo(3);
 	}
