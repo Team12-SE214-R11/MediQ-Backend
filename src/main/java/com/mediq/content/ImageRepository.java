@@ -1,11 +1,14 @@
 package com.mediq.content;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.content.entity.Image;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -57,4 +60,20 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 			  and image.deletedAt is null
 			""")
 	List<Image> findByOwnerTypeAndOwnerId(@Param("ownerType") Image.OwnerType ownerType, @Param("ownerId") UUID ownerId);
+
+	/** Locks the rows an author is about to claim, so two requests cannot attach the same image (NFR-06.14). */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select image from Image image where image.id in :ids")
+	List<Image> lockAllByIdIn(@Param("ids") Collection<UUID> ids);
+
+	@Query("""
+			select image from Image image
+			where image.ownerType = :ownerType and image.ownerId = :ownerId and image.status = :status
+			""")
+	List<Image> findByOwnerAndStatus(@Param("ownerType") Image.OwnerType ownerType, @Param("ownerId") UUID ownerId,
+			@Param("status") Image.Status status);
+
+	@Query("select image from Image image where image.id in :ids and image.status in :statuses")
+	List<Image> findAllByIdInAndStatusIn(@Param("ids") Collection<UUID> ids,
+			@Param("statuses") Collection<Image.Status> statuses);
 }

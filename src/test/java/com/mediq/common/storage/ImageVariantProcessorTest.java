@@ -25,6 +25,24 @@ import org.junit.jupiter.api.Test;
 class ImageVariantProcessorTest {
 
 	@Test
+	void originalOnlyKeepsTheImageAndBuildsNoVariants() throws IOException {
+		byte[] png = encode(solid(4000, 3000, BufferedImage.TYPE_INT_RGB), "png");
+
+		ProcessedImage result = ImageVariantProcessor.processOriginalOnly(png);
+
+		assertThat(result.type()).isEqualTo(ImageType.PNG);
+		assertThat(result.original()).isEqualTo(png);
+		assertThat(result.display()).isNull();
+		assertThat(result.thumbnail()).isNull();
+	}
+
+	@Test
+	void originalOnlyStillRefusesAFileThatIsNotAnImage() {
+		assertThatThrownBy(() -> ImageVariantProcessor.processOriginalOnly("not an image".getBytes()))
+			.isInstanceOf(AppException.class);
+	}
+
+	@Test
 	void largeImageIsScaledToDisplayAndThumbnailKeepingAspectRatio() throws IOException {
 		byte[] png = encode(solid(4000, 3000, BufferedImage.TYPE_INT_RGB), "png");
 
