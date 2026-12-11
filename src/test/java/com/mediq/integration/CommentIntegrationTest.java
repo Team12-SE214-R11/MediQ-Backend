@@ -225,6 +225,45 @@ class CommentIntegrationTest {
 	}
 
 	@Test
+	void namesEachUnusableImageByItsPositionOnCreateReplyAndEdit() throws Exception {
+		UUID author = account(Role.NORMAL_USER);
+		UUID someoneElse = account(Role.NORMAL_USER);
+		UUID question = question(author);
+		UUID own = pendingImage(author);
+		UUID foreign = pendingImage(someoneElse);
+		UUID unknown = UUID.randomUUID();
+
+		// Positions 0 and 1 are unusable, position 2 is fine: both are named, the usable one is not.
+		mvc.perform(post(API).with(as(author, Role.NORMAL_USER)).contentType(MediaType.APPLICATION_JSON).content("""
+				{"rootType":"QUESTION","rootId":"%s","content":"Bad images","imageIds":["%s","%s","%s"]}
+				""".formatted(question, foreign, unknown, own)))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors.length()").value(2))
+			.andExpect(jsonPath("$.errors[0].field").value("imageIds[0]"))
+			.andExpect(jsonPath("$.errors[0].code").value("INVALID_IMAGE_ID"))
+			.andExpect(jsonPath("$.errors[1].field").value("imageIds[1]"));
+		assertThat(imageStatus(own)).isEqualTo("PENDING");
+
+		UUID comment = createRootComment(question, author, "Valid root");
+		mvc.perform(post(API + "/" + comment + "/replies").with(as(author, Role.NORMAL_USER))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"content":"Bad reply image","imageIds":["%s"]}
+					""".formatted(unknown)))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors[0].field").value("imageIds[0]"));
+		mvc.perform(put(API + "/" + comment).with(as(author, Role.NORMAL_USER))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"content":"Edited","imageIds":["%s","%s"]}
+					""".formatted(own, foreign)))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors.length()").value(1))
+			.andExpect(jsonPath("$.errors[0].field").value("imageIds[1]"));
+		assertThat(imageStatus(own)).isEqualTo("PENDING");
+	}
+
+	@Test
 	void keepsOnlyAttachedInlineImagesAndDetachesWhenEditOmitsImageIds() throws Exception {
 		UUID author = account(Role.NORMAL_USER);
 		UUID question = question(author);

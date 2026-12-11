@@ -1,6 +1,7 @@
 package com.mediq.content;
 
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,7 @@ import java.util.stream.Collectors;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.FieldErrorCode;
+import com.mediq.common.api.FieldErrorItem;
 import com.mediq.common.api.ImageInfo;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.content.entity.Image;
@@ -57,6 +59,7 @@ public class CommentMedia {
 		Set<UUID> keep = Set.copyOf(imageIds);
 		Set<UUID> attached = previous.stream().map(Image::getId).collect(Collectors.toSet());
 		List<UUID> added = imageIds.stream().filter(id -> !attached.contains(id)).toList();
+		requireOwnPending(actorId, imageIds, attached, added);
 		processing.claimPending(actorId, Image.OwnerType.COMMENT, commentId, added);
 		var detachedAt = clock.instant();
 		previous.stream().filter(image -> !keep.contains(image.getId())).forEach(image -> image.detach(detachedAt));
@@ -80,14 +83,42 @@ public class CommentMedia {
 				Collectors.groupingBy(Image::getOwnerId, Collectors.mapping(this::toImageInfo, Collectors.toList())));
 	}
 
-	private static List<ImageInfo> inRequestOrder(List<UUID> imageIds, Map<UUID, ImageInfo> byId) {
-		return imageIds.stream().map(id -> {
-			ImageInfo info = byId.get(id);
-			if (info == null) {
-				throw AppException.validation("imageIds", FieldErrorCode.INVALID_IMAGE_ID);
+	/** Names every new image the actor cannot attach by its position, like questions and articles do. */
+	private void requireOwnPending(UUID actorId, List<UUID> imageIds, Set<UUID> attached, List<UUID> added) {
+		if (added.isEmpty()) {
+			return;
+		}
+		Set<UUID> usable = images.findPendingKeys(actorId, added).stream()
+			.map(ImageRepository.PendingKeys::getId)
+			.collect(Collectors.toSet());
+		List<FieldErrorItem> errors = new ArrayList<>();
+		for (int i = 0; i < imageIds.size(); i++) {
+			UUID id = imageIds.get(i);
+			if (!attached.contains(id) && !usable.contains(id)) {
+				errors.add(FieldErrorItem.of("imageIds[" + i + "]", FieldErrorCode.INVALID_IMAGE_ID));
 			}
-			return info;
-		}).toList();
+		}
+		if (!errors.isEmpty()) {
+			throw AppException.validation(errors);
+		}
+	}
+
+	private static List<ImageInfo> inRequestOrder(List<UUID> imageIds, Map<UUID, ImageInfo> byId) {
+		List<ImageInfo> ordered = new ArrayList<>();
+		List<FieldErrorItem> errors = new ArrayList<>();
+		for (int i = 0; i < imageIds.size(); i++) {
+			ImageInfo info = byId.get(imageIds.get(i));
+			if (info == null) {
+				errors.add(FieldErrorItem.of("imageIds[" + i + "]", FieldErrorCode.INVALID_IMAGE_ID));
+			}
+			else {
+				ordered.add(info);
+			}
+		}
+		if (!errors.isEmpty()) {
+			throw AppException.validation(errors);
+		}
+		return ordered;
 	}
 
 	private ImageInfo toImageInfo(Image image) {
