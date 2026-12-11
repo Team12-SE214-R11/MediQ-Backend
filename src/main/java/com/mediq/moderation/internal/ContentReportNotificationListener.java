@@ -36,7 +36,7 @@ class ContentReportNotificationListener {
 		catch (RuntimeException ex) {
 			// Ids only: no titles, summaries or report reasons (code_conventions, logging).
 			log.error("Could not notify about {} reports resolved for {} {}", event.reports().size(),
-					event.contentType(), event.contentId());
+					event.contentType(), event.contentId(), ex);
 		}
 	}
 

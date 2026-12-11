@@ -143,6 +143,47 @@ class ContentDeletionReportListenerIntegrationTest {
 	}
 
 	@Test
+	void aReporterWhoDeletedTheirAccountIsNotNotifiedButTheOthersAre() {
+		UUID owner = insertAccount();
+		UUID activeReporter = insertAccount();
+		UUID deletedReporter = insertAccount();
+		UUID questionId = insertQuestion(owner);
+		insertReport(activeReporter, questionId, "PENDING");
+		insertReport(deletedReporter, questionId, "PENDING");
+		markAccountDeleted(deletedReporter);
+
+		deleteQuestionAs(owner, questionId);
+
+		assertThat(sql.queryForObject("select count(*) from notifications where recipient_id = ?", Integer.class,
+				deletedReporter)).isZero();
+		assertThat(sql.queryForObject(
+				"select count(*) from notifications where type = 'REPORT_RESOLVED' and recipient_id = ?",
+				Integer.class, activeReporter)).isEqualTo(1);
+		assertThat(sql.queryForObject(
+				"select count(*) from notifications where type = 'REPORT_AGAINST_YOU_RESOLVED' and recipient_id = ?",
+				Integer.class, owner)).isEqualTo(1);
+		assertThat(logs.list).noneMatch(event -> event.getLevel() == Level.ERROR);
+	}
+
+	@Test
+	void anOwnerWhoDeletedTheirAccountIsNotNotifiedButTheReporterIs() {
+		UUID owner = insertAccount();
+		UUID reporter = insertAccount();
+		UUID questionId = insertQuestion(owner);
+		insertReport(reporter, questionId, "PENDING");
+		markAccountDeleted(owner);
+
+		deleteQuestionAs(owner, questionId);
+
+		assertThat(sql.queryForObject("select count(*) from notifications where recipient_id = ?", Integer.class,
+				owner)).isZero();
+		assertThat(sql.queryForObject(
+				"select count(*) from notifications where type = 'REPORT_RESOLVED' and recipient_id = ?",
+				Integer.class, reporter)).isEqualTo(1);
+		assertThat(logs.list).noneMatch(event -> event.getLevel() == Level.ERROR);
+	}
+
+	@Test
 	void anAdminRemovalOrAContentWithoutOpenReportsChangesNothing() {
 		UUID owner = insertAccount();
 		UUID questionId = insertQuestion(owner);
@@ -180,6 +221,8 @@ class ContentDeletionReportListenerIntegrationTest {
 				questionId)).isZero();
 		assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.ERROR).hasSize(1).first().satisfies(event -> {
 			assertThat(event.getFormattedMessage()).contains(questionId.toString());
+			// The stack trace stays, so a database failure can be debugged.
+			assertThat(event.getThrowableProxy()).isNotNull();
 			// Ids only: the report reason and the question text never reach the log.
 			assertThat(event.getFormattedMessage()).doesNotContain("Nội dung sai sự thật").doesNotContain("Đau bụng");
 		});
@@ -230,6 +273,16 @@ class ContentDeletionReportListenerIntegrationTest {
 				values (?, ?, ?, 'Synthetic user', 'unused-hash')
 				""", id, id + "@example.test", "fixture." + id);
 		return id;
+	}
+
+	/** Same shape as an account after deletion (BR-25, BR-27): scrubbed credentials and {@code deleted_at} set. */
+	private void markAccountDeleted(UUID id) {
+		sql.update("""
+				update accounts
+				set status = 'DELETED', deleted_at = now(), email = null, password_hash = null,
+				    display_name = 'Deleted MediQ user'
+				where id = ?
+				""", id);
 	}
 
 	private UUID insertQuestion(UUID authorId) {
