@@ -2,7 +2,7 @@ package com.mediq.verification.internal;
 
 import com.mediq.verification.DoctorVerificationRepository;
 import com.mediq.verification.VerificationStatsService;
-import com.mediq.verification.entity.DoctorVerification;
+import com.mediq.verification.VerificationStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,7 +23,7 @@ public class VerificationStatsServiceImpl implements VerificationStatsService {
 	@Override
 	@Transactional(readOnly = true)
 	public long countPendingVerifications() {
-		return doctorVerificationRepository.countByStatus(DoctorVerification.Status.PENDING);
+		return doctorVerificationRepository.countByStatus(VerificationStatus.PENDING);
 	}
 
 }

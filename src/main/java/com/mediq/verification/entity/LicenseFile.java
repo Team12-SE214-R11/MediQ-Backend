@@ -6,20 +6,23 @@ import java.util.UUID;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+
 /**
- * Private license document metadata mapped to {@code license_files} (CLASS-02, NFR-06.13, BR-33).
+ * Metadata of one evidence image in the private bucket ({@code license_files}). The object key stays on the server
+ * and is never part of any response (NFR-04.12).
  */
 @Entity
 @Table(name = "license_files")
 public class LicenseFile {
 
 	@Id
-	@GeneratedValue(strategy = GenerationType.UUID)
+	@Generated
+	@ColumnDefault("gen_random_uuid()")
 	@Column(name = "id", nullable = false, updatable = false)
 	private UUID id;
 
@@ -38,7 +41,8 @@ public class LicenseFile {
 	@Column(name = "size_bytes", nullable = false, updatable = false)
 	private long sizeBytes;
 
-	@Column(name = "uploaded_at", nullable = false, updatable = false)
+	@Generated
+	@Column(name = "uploaded_at", nullable = false, insertable = false, updatable = false)
 	private Instant uploadedAt;
 
 	@Column(name = "purged_at")
@@ -47,15 +51,13 @@ public class LicenseFile {
 	protected LicenseFile() {
 	}
 
-	/** Creates a license file attachment record stored in the {@code mediq-private} bucket. */
-	public LicenseFile(UUID verificationId, String objectKey, String originalFilename, String mimeType, long sizeBytes,
-			Instant uploadedAt) {
+	public LicenseFile(UUID verificationId, String objectKey, String originalFilename, String mimeType,
+			long sizeBytes) {
 		this.verificationId = Objects.requireNonNull(verificationId, "verificationId");
 		this.objectKey = Objects.requireNonNull(objectKey, "objectKey");
 		this.originalFilename = originalFilename;
 		this.mimeType = Objects.requireNonNull(mimeType, "mimeType");
 		this.sizeBytes = sizeBytes;
-		this.uploadedAt = Objects.requireNonNull(uploadedAt, "uploadedAt");
 	}
 
 	public UUID getId() {

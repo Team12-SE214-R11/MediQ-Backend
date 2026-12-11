@@ -11,14 +11,13 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-/**
- * Spring Data repository for {@link LicenseFile} attachments and purge claims (DB-05 §4.4).
- */
 public interface LicenseFileRepository extends JpaRepository<LicenseFile, UUID> {
+
+	List<LicenseFile> findByVerificationIdOrderByUploadedAtAscIdAsc(UUID verificationId);
 
 	/**
 	 * Claims up to {@code batchSize} due verifications using {@code FOR UPDATE SKIP LOCKED}, records
-	 * {@code license_files_purge_started_at}, and returns unpurged license file keys for MinIO deletion.
+	 * {@code license_files_purge_started_at}, and returns unpurged license file keys for MinIO deletion (DB-05 §4.4).
 	 */
 	@Query(value = """
 			WITH due AS (

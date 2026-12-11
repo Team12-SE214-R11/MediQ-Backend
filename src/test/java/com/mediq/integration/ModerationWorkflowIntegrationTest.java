@@ -13,6 +13,8 @@ import java.util.UUID;
 
 import com.mediq.content.ImageRepository;
 import com.mediq.content.QuestionRepository;
+import com.mediq.content.entity.ContentStatus;
+import com.mediq.content.entity.DeleteReason;
 import com.mediq.content.entity.Image;
 import com.mediq.content.entity.Question;
 import com.mediq.security.JwtTokenProvider;
@@ -252,8 +254,8 @@ class ModerationWorkflowIntegrationTest {
 			.andExpect(jsonPath("$.status").value("DELETED"));
 
 		Question removedQuestion = questionRepository.findById(question.getId()).orElseThrow();
-		assertThat(removedQuestion.getStatus()).isEqualTo(Question.Status.DELETED);
-		assertThat(removedQuestion.getDeleteReason()).isEqualTo(Question.DeleteReason.ADMIN_REMOVED);
+		assertThat(removedQuestion.getStatus()).isEqualTo(ContentStatus.DELETED);
+		assertThat(removedQuestion.getDeleteReason()).isEqualTo(DeleteReason.ADMIN_REMOVED);
 
 		Comment removedRoot = commentRepository.findById(rootComment.getId()).orElseThrow();
 		Comment removedChild = commentRepository.findById(childReply.getId()).orElseThrow();

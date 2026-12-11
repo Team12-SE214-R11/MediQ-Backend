@@ -1,31 +1,33 @@
 package com.mediq.content.entity;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/**
- * Medical specialty tag entity mapped to {@code tags} (BR-17, UC-ADM-012..013).
- * Tag names are immutable; soft deletion sets {@code deletedAt} while preserving existing content links.
- */
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+
+/** A specialty tag ({@code tags}). Tag management belongs to {@code moderation}; content only reads and attaches. */
 @Entity
 @Table(name = "tags")
 public class Tag {
 
 	@Id
-	@GeneratedValue(strategy = GenerationType.UUID)
+	@Generated
+	@ColumnDefault("gen_random_uuid()")
+	@Column(name = "id", nullable = false, updatable = false)
 	private UUID id;
 
-	@Column(nullable = false, length = 100)
+	@Column(name = "name", nullable = false, length = 100)
 	private String name;
 
-	@Column(name = "created_at", nullable = false, updatable = false)
+	@Generated
+	@Column(name = "created_at", nullable = false, insertable = false, updatable = false)
 	private Instant createdAt;
 
 	@Column(name = "deleted_at")
@@ -34,17 +36,17 @@ public class Tag {
 	protected Tag() {
 	}
 
-	/** Creates a new active tag with a trimmed, non-blank name. */
-	public static Tag create(String name, Instant now) {
-		Tag tag = new Tag();
-		tag.name = name;
-		tag.createdAt = now;
-		return tag;
+	public Tag(String name) {
+		this.name = Objects.requireNonNull(name, "name");
 	}
 
-	/** Soft-deletes the tag from selectable catalogs while retaining historical content associations. */
-	public void markDeleted(Instant now) {
-		this.deletedAt = now;
+	public boolean isActive() {
+		return deletedAt == null;
+	}
+
+	/** Marks this tag as soft-deleted without affecting existing content associations (BR-17). */
+	public void markDeleted(Instant at) {
+		this.deletedAt = Objects.requireNonNull(at, "at");
 	}
 
 	public UUID getId() {
