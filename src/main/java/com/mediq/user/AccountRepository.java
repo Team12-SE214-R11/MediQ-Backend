@@ -92,4 +92,21 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
 	}
 
+	/** Reads only author display data, including the anonymized rows left after account deletion. */
+	@Query("""
+			select a.id as id, a.username as username, a.displayName as displayName, a.avatarKey as avatarKey,
+			       a.status as status, a.role as role
+			from Account a where a.id in :ids
+			""")
+	List<AuthorView> findAuthorViews(@Param("ids") Collection<UUID> ids);
+
+	interface AuthorView {
+		UUID getId();
+		String getUsername();
+		String getDisplayName();
+		String getAvatarKey();
+		AccountStatus getStatus();
+		Role getRole();
+	}
+
 }

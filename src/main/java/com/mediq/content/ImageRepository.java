@@ -29,17 +29,13 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 			@Param("thumbnailKey") String thumbnailKey, @Param("mimeType") String mimeType,
 			@Param("sizeBytes") long sizeBytes);
 
-	@Modifying(flushAutomatically = true)
-	@Query(value = """
-			update images set status = 'CONFIRMED', owner_type = :ownerType, owner_id = :ownerId
-			where id = :id and uploader_id = :uploaderId and status = 'PENDING' and owner_id is null
-			""", nativeQuery = true)
-	int confirmPending(@Param("id") UUID id, @Param("uploaderId") UUID uploaderId,
-			@Param("ownerType") String ownerType, @Param("ownerId") UUID ownerId);
-
 	@Query(value = """
 			select image.* from images image
-			where image.id = :id and image.status = 'CONFIRMED' and image.deleted_at is null
+			where image.id = :id and image.deleted_at is null
+			  and (image.status = 'CONFIRMED' or (image.status = 'DETACHED' and exists (
+			    select 1 from revisions r
+			    where r.content_type = image.owner_type and r.content_id = image.owner_id
+			      and image.id = any(r.image_ids))))
 			  and (
 			    (image.owner_type = 'QUESTION' and exists (
 			      select 1 from questions q where q.id = image.owner_id and q.status = 'ACTIVE'))
@@ -62,9 +58,36 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 			""")
 	List<Image> findByOwnerTypeAndOwnerId(@Param("ownerType") Image.OwnerType ownerType, @Param("ownerId") UUID ownerId);
 
-	/** Locks the rows an author is about to claim, so two requests cannot attach the same image (NFR-06.14). */
+	@Query(value = """
+			select i.* from images i
+			left join lateral (
+				select r.image_ids from revisions r
+				where r.content_type = 'COMMENT' and r.content_id = i.owner_id
+				order by r.number desc limit 1
+			) revision on true
+			where i.owner_type = 'COMMENT' and i.owner_id in (:commentIds)
+			  and i.status = 'CONFIRMED' and i.deleted_at is null
+			order by i.owner_id, array_position(revision.image_ids, i.id) nulls last, i.uploaded_at, i.id
+			""", nativeQuery = true)
+	List<Image> findConfirmedForComments(@Param("commentIds") Collection<UUID> commentIds);
+
+	@Query("""
+			select i.id as id, i.originalKey as originalKey, i.displayKey as displayKey, i.thumbnailKey as thumbnailKey
+			from Image i where i.id in :ids and i.uploaderId = :uploaderId
+			  and i.status = com.mediq.content.entity.Image.Status.PENDING and i.ownerId is null
+			""")
+	List<PendingKeys> findPendingKeys(@Param("uploaderId") UUID uploaderId, @Param("ids") Collection<UUID> ids);
+
+	interface PendingKeys {
+		UUID getId();
+		String getOriginalKey();
+		String getDisplayKey();
+		String getThumbnailKey();
+	}
+
+	/** Lock in a consistent order even when concurrent requests list the same images in reverse (NFR-06.14). */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
-	@Query("select image from Image image where image.id in :ids")
+	@Query("select image from Image image where image.id in :ids order by image.id")
 	List<Image> lockAllByIdIn(@Param("ids") Collection<UUID> ids);
 
 	@Query("""

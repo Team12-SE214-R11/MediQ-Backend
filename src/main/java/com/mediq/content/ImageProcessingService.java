@@ -2,6 +2,7 @@ package com.mediq.content;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import com.mediq.common.api.AppException;
@@ -85,11 +86,17 @@ public class ImageProcessingService {
 	/** Call after persisting the owner, within the same content transaction. */
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void claimPending(UUID uploaderId, Image.OwnerType ownerType, UUID ownerId, Collection<UUID> imageIds) {
-		for (UUID imageId : imageIds.stream().distinct().sorted().toList()) {
-			if (images.confirmPending(imageId, uploaderId, ownerType.name(), ownerId) != 1) {
-				throw AppException.validation("imageIds", FieldErrorCode.INVALID_IMAGE_ID);
-			}
+		if (imageIds.isEmpty()) {
+			return;
 		}
+		Set<UUID> ids = Set.copyOf(imageIds);
+		List<Image> locked = images.lockAllByIdIn(ids);
+		if (locked.size() != ids.size() || locked.stream().anyMatch(image ->
+				!image.getUploaderId().equals(uploaderId) || image.getStatus() != Image.Status.PENDING)) {
+			throw AppException.validation("imageIds", FieldErrorCode.INVALID_IMAGE_ID);
+		}
+		locked.forEach(image -> image.confirm(ownerType, ownerId));
+		images.flush();
 	}
 
 	ImageVariant pendingVariant(UUID uploaderId, UUID imageId, String variant) {

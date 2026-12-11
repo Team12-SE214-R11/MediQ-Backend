@@ -1,0 +1,361 @@
+{
+  "info": {
+    "name": "MediQ – Media and Social",
+    "description": "Run in order against isolated test data. Set baseUrl (origin only), token (member JWT without Bearer), questionId (fresh question), and articleId (active, initially unbookmarked and unvoted by this member). Place fixture.png in the runner working directory. The run uploads one PNG, creates then soft-deletes a thread, and clears the article vote and bookmark. Supply the token at runtime and do not export credentials.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8080",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "questionId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "articleId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Upload PNG and inspect signed preview links",
+      "request": {"method":"POST","url":"{{baseUrl}}/api/v1/images","body":{"mode":"formdata","formdata":[{"key":"file","type":"file","src":"fixture.png","contentType":"image/png"}]}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Upload PNG and inspect signed preview links', () => {",
+        "  pm.response.to.have.status(201);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.imageId).to.be.a('string').and.not.empty;",
+        "  pm.variables.set('imageId', data.imageId);",
+        "  for (const variant of ['original', 'display', 'thumbnail']) {",
+        "    const url = data[variant + 'Url'];",
+        "    pm.expect(url).to.include('/api/v1/images/' + data.imageId + '/preview/' + variant + '?');",
+        "  }",
+        "  const signed = data.displayUrl.split('?')[1].split('&');",
+        "  for (const pair of signed) {",
+        "    const [key, value] = pair.split('=');",
+        "    if (key === 'expires') pm.variables.set('previewExpires', value);",
+        "    if (key === 'signature') pm.variables.set('previewSignature', value);",
+        "  }",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Hide pending image from anonymous visitors",
+      "request": {"method":"GET","url":"{{baseUrl}}/media/content/{{imageId}}/display.png","auth":{"type":"noauth"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Hide pending image from anonymous visitors', () => {",
+        "  pm.response.to.have.status(404);",
+        "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Preview the pending image as its uploader",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/images/{{imageId}}/preview/display?expires={{previewExpires}}&signature={{previewSignature}}"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Preview the pending image as its uploader', () => {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(pm.response.headers.get('Content-Type')).to.include('image/png');",
+        "  pm.expect(pm.response.stream.length).to.be.above(0);",
+        "  pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Attach the image to a new root comment",
+      "request": {"method":"POST","url":"{{baseUrl}}/api/v1/comments","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"rootType\":\"QUESTION\",\"rootId\":\"{{questionId}}\",\"content\":\"Initial comment\",\"imageIds\":[\"{{imageId}}\"]}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Attach the image to a new root comment', () => {",
+        "  pm.response.to.have.status(201);",
+        "  const data = pm.response.json();",
+        "  pm.variables.set('commentId', data.id);",
+        "  pm.expect(data.parentCommentId).to.be.null;",
+        "  pm.expect(data.rootId).to.eql(pm.variables.get('questionId'));",
+        "  pm.expect(data.images[0].imageId).to.eql(pm.variables.get('imageId'));",
+        "  for (const variant of ['original', 'display', 'thumbnail']) {",
+        "    pm.expect(data.images[0][variant + 'Url']).to.include('/content/' + data.images[0].imageId + '/' + variant + '.png');",
+        "  }",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Reject the old preview after attachment",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/images/{{imageId}}/preview/display?expires={{previewExpires}}&signature={{previewSignature}}"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Reject the old preview after attachment', () => {",
+        "  pm.response.to.have.status(404);",
+        "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Read public original PNG",
+      "request": {"method":"GET","url":"{{baseUrl}}/media/content/{{imageId}}/original.png","auth":{"type":"noauth"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Read public original PNG', () => {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(pm.response.headers.get('Content-Type')).to.include('image/png');",
+        "  pm.expect(pm.response.stream.length).to.be.above(0);",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Read public display PNG",
+      "request": {"method":"GET","url":"{{baseUrl}}/media/content/{{imageId}}/display.png","auth":{"type":"noauth"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Read public display PNG', () => {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(pm.response.headers.get('Content-Type')).to.include('image/png');",
+        "  pm.expect(pm.response.stream.length).to.be.above(0);",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Read public thumbnail PNG",
+      "request": {"method":"GET","url":"{{baseUrl}}/media/content/{{imageId}}/thumbnail.png","auth":{"type":"noauth"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Read public thumbnail PNG', () => {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(pm.response.headers.get('Content-Type')).to.include('image/png');",
+        "  pm.expect(pm.response.stream.length).to.be.above(0);",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Reply to the root comment",
+      "request": {"method":"POST","url":"{{baseUrl}}/api/v1/comments/{{commentId}}/replies","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"content\":\"First reply\"}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Reply to the root comment', () => {",
+        "  pm.response.to.have.status(201);",
+        "  const data = pm.response.json();",
+        "  pm.variables.set('replyId', data.id);",
+        "  pm.expect(data.parentCommentId).to.eql(pm.variables.get('commentId'));",
+        "  pm.expect(data.rootId).to.eql(pm.variables.get('questionId'));",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "List roots without embedding replies",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/comments?rootType=QUESTION&rootId={{questionId}}"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('List roots without embedding replies', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const items = pm.response.json().items;",
+        "  const parent = items.find(x => x.id === pm.variables.get('commentId'));",
+        "  pm.expect(parent.replyCount).to.eql(1);",
+        "  pm.expect(items.every(x => x.parentCommentId === null)).to.be.true;",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Read direct replies",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/comments/{{commentId}}/replies"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Read direct replies', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const items = pm.response.json().items;",
+        "  pm.expect(items.map(x => x.id)).to.eql([pm.variables.get('replyId')]);",
+        "  pm.expect(items[0].parentCommentId).to.eql(pm.variables.get('commentId'));",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Edit the comment and retain its image",
+      "request": {"method":"PUT","url":"{{baseUrl}}/api/v1/comments/{{commentId}}","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"content\":\"Edited comment\",\"imageIds\":[\"{{imageId}}\"]}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Edit the comment and retain its image', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.edited).to.be.true;",
+        "  pm.expect(data.content).to.eql('Edited comment');",
+        "  pm.expect(data.images[0].imageId).to.eql(pm.variables.get('imageId'));",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Read both snapshots in descending order",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/revisions?targetType=COMMENT&targetId={{commentId}}"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Read both snapshots in descending order', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const items = pm.response.json().items;",
+        "  pm.expect(items.map(x => x.revisionNumber)).to.eql([2, 1]);",
+        "  pm.expect(items.map(x => x.bodySnapshot)).to.eql(['Edited comment', 'Initial comment']);",
+        "  pm.expect(items.every(x => x.images[0].imageId === pm.variables.get('imageId'))).to.be.true;",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Set article vote to UPVOTE",
+      "request": {"method":"PUT","url":"{{baseUrl}}/api/v1/articles/{{articleId}}/vote","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"state\":\"UPVOTE\"}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Set article vote to UPVOTE', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.myVote).to.eql('UPVOTE');",
+        "  pm.expect(data.score).to.eql(data.upvoteCount - data.downvoteCount);",
+        "  pm.variables.set('upvotedScore', data.score);",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Set article vote to NONE",
+      "request": {"method":"PUT","url":"{{baseUrl}}/api/v1/articles/{{articleId}}/vote","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"state\":\"NONE\"}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Set article vote to NONE', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.myVote).to.eql('NONE');",
+        "  pm.expect(data.score).to.eql(data.upvoteCount - data.downvoteCount);",
+        "  pm.expect(data.score).to.eql(pm.variables.get('upvotedScore') - 1);",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Set comment vote to DOWNVOTE",
+      "request": {"method":"PUT","url":"{{baseUrl}}/api/v1/comments/{{commentId}}/vote","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"state\":\"DOWNVOTE\"}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Set comment vote to DOWNVOTE', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.myVote).to.eql('DOWNVOTE');",
+        "  pm.expect(data.score).to.eql(data.upvoteCount - data.downvoteCount);",
+        "  pm.expect(data.score).to.eql(-1);",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Set comment vote to NONE",
+      "request": {"method":"PUT","url":"{{baseUrl}}/api/v1/comments/{{commentId}}/vote","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"state\":\"NONE\"}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Set comment vote to NONE', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.myVote).to.eql('NONE');",
+        "  pm.expect(data.score).to.eql(data.upvoteCount - data.downvoteCount);",
+        "  pm.expect(data.score).to.eql(0);",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Bookmark the article",
+      "request": {"method":"PUT","url":"{{baseUrl}}/api/v1/bookmarks","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"targetType\":\"ARTICLE\",\"targetId\":\"{{articleId}}\",\"bookmarked\":true}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Bookmark the article', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.targetId).to.eql(pm.variables.get('articleId'));",
+        "  pm.expect(data.bookmarked).to.eql(true);",
+        "  pm.expect(data.bookmarkedAt).to.be.a('string');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Find the article in saved items",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/bookmarks"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Find the article in saved items', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const saved = pm.response.json().items.find(x => x.targetId === pm.variables.get('articleId'));",
+        "  pm.expect(saved).to.include({targetType: 'ARTICLE', contentAvailable: true});",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Check vote and bookmark in article detail",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/articles/{{articleId}}"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Check vote and bookmark in article detail', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.myVote).to.eql('NONE');",
+        "  pm.expect(data.score).to.eql(pm.variables.get('upvotedScore') - 1);",
+        "  pm.expect(data.bookmarked).to.be.true;",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Remove the article bookmark",
+      "request": {"method":"PUT","url":"{{baseUrl}}/api/v1/bookmarks","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"targetType\":\"ARTICLE\",\"targetId\":\"{{articleId}}\",\"bookmarked\":false}"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Remove the article bookmark', () => {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.targetId).to.eql(pm.variables.get('articleId'));",
+        "  pm.expect(data.bookmarked).to.eql(false);",
+        "  pm.expect(data.bookmarkedAt).to.be.null;",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Delete the root and its replies",
+      "request": {"method":"DELETE","url":"{{baseUrl}}/api/v1/comments/{{commentId}}"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Delete the root and its replies', () => {",
+        "  pm.response.to.have.status(204);",
+        "  pm.expect(pm.response.text()).to.eql('');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Hide replies of a deleted parent",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/comments/{{commentId}}/replies"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Hide replies of a deleted parent', () => {",
+        "  pm.response.to.have.status(404);",
+        "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Hide revisions of a deleted reply",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/revisions?targetType=COMMENT&targetId={{replyId}}"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Hide revisions of a deleted reply', () => {",
+        "  pm.response.to.have.status(404);",
+        "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Hide revisions of the deleted root",
+      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/revisions?targetType=COMMENT&targetId={{commentId}}"},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Hide revisions of the deleted root', () => {",
+        "  pm.response.to.have.status(404);",
+        "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Hide the image of a deleted comment",
+      "request": {"method":"GET","url":"{{baseUrl}}/media/content/{{imageId}}/display.png","auth":{"type":"noauth"}},
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Hide the image of a deleted comment', () => {",
+        "  pm.response.to.have.status(404);",
+        "  pm.expect(pm.response.json().code).to.eql('NOT_FOUND');",
+        "});"
+      ] } }]
+    }
+  ]
+}

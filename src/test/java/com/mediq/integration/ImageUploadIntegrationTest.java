@@ -14,8 +14,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -26,6 +28,7 @@ import com.mediq.common.api.AppException;
 import com.mediq.common.api.FieldErrorCode;
 import com.mediq.common.api.ImageInfo;
 import com.mediq.common.storage.StorageAdapter;
+import com.mediq.content.CommentMedia;
 import com.mediq.content.ImageProcessingService;
 import com.mediq.content.ImageRepository;
 import com.mediq.content.entity.Image;
@@ -56,6 +59,8 @@ class ImageUploadIntegrationTest {
 	private ImageRepository images;
 	@Autowired
 	private ImageProcessingService processing;
+	@Autowired
+	private CommentMedia commentMedia;
 	@Autowired
 	private StorageAdapter storage;
 	@Autowired
@@ -191,11 +196,54 @@ class ImageUploadIntegrationTest {
 	}
 
 	@Test
-	void rollsBackEarlierClaimAndContentInsertWhenLaterImageIsInvalid() {
+	@Transactional
+	void detachedImageNeedsARevisionOfItsOwnActiveComment() throws Exception {
+		UUID author = createMember();
+		UUID question = UUID.randomUUID();
+		insertRoot(Image.OwnerType.QUESTION, question, author);
+		UUID comment = createComment(Image.OwnerType.QUESTION, question, author);
+		UUID sibling = createComment(Image.OwnerType.QUESTION, question, author);
+		UUID image = UUID.randomUUID();
+		byte[] original = png();
+		String key = imagePrefix(image) + "original.png";
+		String path = "/media/" + key;
+		insertPendingImage(image, author, original.length);
+		commentMedia.attach(author, comment, List.of(image));
+		commentMedia.edit(author, comment, List.of());
+		images.flush();
+
+		mvc.perform(head(path)).andExpect(status().isNotFound());
+		// Neither another comment's snapshot nor a question with the same UUID grants access.
+		insertRoot(Image.OwnerType.QUESTION, comment, author);
+		sql.update("""
+				insert into revisions (editor_id, content_type, content_id, number, title_snapshot, body_snapshot, image_ids)
+				values (?, 'COMMENT', ?, 1, null, 'Other comment', array[?]::uuid[]),
+				       (?, 'QUESTION', ?, 1, 'Title', 'Other content', array[?]::uuid[]),
+				       (?, 'COMMENT', ?, 1, null, 'Without image', array[]::uuid[])
+				""", author, sibling, image, author, comment, image, author, comment);
+		mvc.perform(head(path)).andExpect(status().isNotFound());
+		sql.update("""
+				insert into revisions (editor_id, content_type, content_id, number, body_snapshot, image_ids)
+				values (?, 'COMMENT', ?, 2, 'With image', array[?]::uuid[])
+				""", author, comment, image);
+		try {
+			storage.putPublic(key, original, "image/png");
+			mvc.perform(get(path)).andExpect(status().isOk()).andExpect(content().bytes(original));
+			assertThat(commentMedia.list(comment)).isEmpty();
+
+			softDeleteContent(Image.OwnerType.QUESTION, question);
+			mvc.perform(get(path)).andExpect(status().isNotFound());
+		}
+		finally {
+			storage.deletePublicPrefix(imagePrefix(image));
+		}
+	}
+
+	@Test
+	void rollsBackContentInsertAndKeepsValidImagePendingWhenAnotherImageIsMissing() {
 		UUID uploader = createMember();
-		List<UUID> claimIds = Stream.of(UUID.randomUUID(), UUID.randomUUID()).sorted().toList();
-		// The first ID is confirmed before the missing second ID fails.
-		UUID pendingId = claimIds.getFirst();
+		UUID pendingId = UUID.randomUUID();
+		List<UUID> claimIds = List.of(pendingId, UUID.randomUUID());
 		UUID question = UUID.randomUUID();
 		try {
 			insertPendingImage(pendingId, uploader, 1);
@@ -222,6 +270,53 @@ class ImageUploadIntegrationTest {
 				sql.update("update accounts set status = 'DELETED' where id = ?", uploader);
 				sql.update("delete from images where id = ? and status = 'ORPHANED'", pendingId);
 			});
+		}
+	}
+
+	@Test
+	void onlyOneCommentCanClaimTheSamePendingImage() throws Exception {
+		UUID uploader = createMember();
+		UUID question = UUID.randomUUID();
+		insertRoot(Image.OwnerType.QUESTION, question, uploader);
+		UUID firstComment = createComment(Image.OwnerType.QUESTION, question, uploader);
+		UUID secondComment = createComment(Image.OwnerType.QUESTION, question, uploader);
+		UUID imageId = UUID.randomUUID();
+		insertPendingImage(imageId, uploader, 1);
+
+		CyclicBarrier bothReadPending = new CyclicBarrier(2);
+		try (var executor = Executors.newFixedThreadPool(2)) {
+			var first = executor.submit(() -> claimForComment(uploader, firstComment, imageId, bothReadPending));
+			var second = executor.submit(() -> claimForComment(uploader, secondComment, imageId, bothReadPending));
+			var winners = Stream.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS))
+				.filter(Objects::nonNull).toList();
+
+			Image stored = images.findById(imageId).orElseThrow();
+			assertThat(stored.getStatus()).isEqualTo(Image.Status.CONFIRMED);
+			assertThat(stored.getOwnerType()).isEqualTo(Image.OwnerType.COMMENT);
+			assertThat(winners).containsExactly(stored.getOwnerId());
+		}
+		finally {
+			softDeleteContent(Image.OwnerType.QUESTION, question);
+			sql.update("update accounts set status = 'DELETED' where id = ?", uploader);
+		}
+	}
+
+	private UUID claimForComment(UUID uploader, UUID comment, UUID imageId, CyclicBarrier bothReadPending)
+			throws Exception {
+		List<UUID> ids = List.of(imageId);
+		assertThat(commentMedia.pending(uploader, ids)).singleElement()
+			.extracting(ImageInfo::displayUrl).isEqualTo(storage.publicUrl(imagePrefix(imageId) + "display.png"));
+		bothReadPending.await(10, TimeUnit.SECONDS);
+		try {
+			transactions.executeWithoutResult(status -> commentMedia.attach(uploader, comment, ids));
+			return comment;
+		}
+		catch (AppException ex) {
+			assertThat(ex.getErrors()).singleElement().satisfies(error -> {
+				assertThat(error.field()).isEqualTo("imageIds");
+				assertThat(error.code()).isEqualTo(FieldErrorCode.INVALID_IMAGE_ID);
+			});
+			return null;
 		}
 	}
 

@@ -6,7 +6,7 @@ import java.util.UUID;
 import com.mediq.content.entity.Revision;
 
 /**
- * Published, inside the delete transaction, after the open reports against a deleted question or article were
+ * Published, inside the delete transaction, after the open reports against a question, article or comment were
  * closed. {@link ContentReportNotificationListener} reacts to it only after that transaction commits, so a failed
  * notification can never undo the deletion.
  *
