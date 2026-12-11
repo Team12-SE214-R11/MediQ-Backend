@@ -14,7 +14,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Closes the open reports against a question or article its author deletes (REQ-SOC-003, REQ-SOC-007, FR-08, FR-09,
+ * Closes open reports against content its author deletes (REQ-SOC-003, REQ-SOC-007, FR-08, FR-09,
  * STD-02, STD-06). It runs inside the delete transaction, so closing the reports and the audit rows commit or roll
  * back together with the deletion: if either fails, the content is not deleted.
  *

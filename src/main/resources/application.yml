@@ -73,6 +73,7 @@ mediq:
     # Where browsers reach the public bucket. Production: Nginx serves it under /media. Local without Nginx:
     # MEDIQ_MEDIA_BASE_URL=http://localhost:9000/mediq-public
     public-base-url: ${MEDIQ_MEDIA_BASE_URL:${MEDIQ_PUBLIC_URL:https://localhost}/media}
+    content-base-url: ${MEDIQ_CONTENT_MEDIA_BASE_URL:${MEDIQ_PUBLIC_URL:https://localhost}/media}
   mail:
     from: ${MEDIQ_MAIL_FROM:no-reply@mediq.health}
     public-url: ${MEDIQ_PUBLIC_URL:https://localhost}

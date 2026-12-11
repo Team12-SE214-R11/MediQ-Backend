@@ -99,6 +99,11 @@
 			<artifactId>tika-core</artifactId>
 			<version>4.2.0</version>
 		</dependency>
+		<dependency>
+			<groupId>org.commonmark</groupId>
+			<artifactId>commonmark</artifactId>
+			<version>0.31.0</version>
+		</dependency>
 		<!-- ImageIO cannot read WebP by itself (avatars accept WebP, UC-USR-003.1); the plugin registers via SPI. -->
 		<dependency>
 			<groupId>com.twelvemonkeys.imageio</groupId>

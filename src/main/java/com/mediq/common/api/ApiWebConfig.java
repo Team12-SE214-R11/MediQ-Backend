@@ -2,6 +2,7 @@ package com.mediq.common.api;
 
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.cfg.EnumFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.module.SimpleModule;
 
@@ -49,6 +50,7 @@ public class ApiWebConfig implements WebMvcConfigurer {
 		builder.withJsonConverter(new JacksonJsonHttpMessageConverter(jsonMapper.rebuild()
 			.disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
 			.disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+			.enable(EnumFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
 			.addModule(trimming)
 			.build()));
 	}

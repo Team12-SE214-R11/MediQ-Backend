@@ -1,5 +1,7 @@
 package com.mediq.moderation.internal;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -33,14 +35,37 @@ class ContentReportNotificationWriter {
 	/** REQUIRES_NEW: the caller runs in AFTER_COMMIT, where the delete transaction is already over. */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	void write(ContentReportsResolvedEvent event) {
+		Set<UUID> deleted = lockRecipientsAndFindDeleted(event);
 		String relatedType = event.contentType().name();
 		for (ContentReportsResolvedEvent.ResolvedReport report : event.reports()) {
+			if (deleted.contains(report.reporterId())) {
+				continue;
+			}
 			insert(report.reporterId(), report.reportId(), "REPORT_RESOLVED", REPORTER_TITLE, REPORTER_SUMMARY,
 					relatedType, event.contentId());
 		}
 		// Exactly one notification for the reported party, however many reports were open (UC-ADM-004).
-		insert(event.ownerId(), event.contentId(), "REPORT_AGAINST_YOU_RESOLVED", OWNER_TITLE, OWNER_SUMMARY,
-				relatedType, event.contentId());
+		if (!deleted.contains(event.ownerId())) {
+			insert(event.ownerId(), event.contentId(), "REPORT_AGAINST_YOU_RESOLVED", OWNER_TITLE, OWNER_SUMMARY,
+					relatedType, event.contentId());
+		}
+	}
+
+	// The delete transaction has released its locks. Lock the actual recipients in PostgreSQL UUID order
+	// before inserting, so BR-27 cleanup cannot race delivery or leave notifications on a deleted account.
+	private Set<UUID> lockRecipientsAndFindDeleted(ContentReportsResolvedEvent event) {
+		Set<UUID> ids = new HashSet<>();
+		ids.add(event.ownerId());
+		event.reports().forEach(report -> ids.add(report.reporterId()));
+		Set<UUID> deleted = new HashSet<>();
+		jdbc.sql("select id, deleted_at from accounts where id in (:ids) order by id for no key update")
+			.param("ids", ids)
+			.query(rs -> {
+				if (rs.getObject("deleted_at") != null) {
+					deleted.add(rs.getObject("id", UUID.class));
+				}
+			});
+		return deleted;
 	}
 
 	/** {@code on conflict do nothing}: a repeated event must not fail the whole batch. */

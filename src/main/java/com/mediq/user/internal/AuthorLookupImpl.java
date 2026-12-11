@@ -2,17 +2,16 @@ package com.mediq.user.internal;
 
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.UUID;
 
 import com.mediq.common.api.AuthorSummary;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.user.AccountRepository;
+import com.mediq.user.AccountRepository.AuthorView;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.AuthorLookup;
 import com.mediq.user.DoctorBadgeLookup;
-import com.mediq.user.entity.Account;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,10 +37,11 @@ public class AuthorLookupImpl implements AuthorLookup {
 		if (accountIds == null || accountIds.isEmpty()) {
 			return result;
 		}
-		for (Account account : accountRepository.findAllById(new LinkedHashSet<>(accountIds))) {
-			String avatarUrl = account.getAvatarKey() == null ? null
-					: storage.publicUrl(account.getAvatarKey() + UserProfileServiceImpl.THUMBNAIL_FILE);
+		// The deletion trigger scrubs identity fields in PostgreSQL, outside Hibernate's managed Account.
+		for (AuthorView account : accountRepository.findAuthorViews(accountIds)) {
 			boolean deleted = account.getStatus() == AccountStatus.DELETED;
+			String avatarUrl = deleted || account.getAvatarKey() == null ? null
+					: storage.publicUrl(account.getAvatarKey() + UserProfileServiceImpl.THUMBNAIL_FILE);
 			boolean verified = !deleted && doctorBadgeLookup.badgeOf(account.getId(), account.getRole()).verifiedDoctor();
 			result.put(account.getId(), new AuthorSummary(account.getId(), account.getUsername(),
 					account.getDisplayName(), avatarUrl, verified));
