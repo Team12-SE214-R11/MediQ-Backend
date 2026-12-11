@@ -12,9 +12,9 @@ import java.util.stream.Collectors;
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.FieldErrorCode;
 import com.mediq.common.api.ImageInfo;
+import com.mediq.common.storage.StorageAdapter;
 import com.mediq.content.entity.Image;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,14 +25,14 @@ public class CommentMedia {
 	private final ImageRepository images;
 	private final ImageProcessingService processing;
 	private final Clock clock;
-	private final String mediaBase;
+	private final StorageAdapter storage;
 
 	public CommentMedia(ImageRepository images, ImageProcessingService processing, Clock clock,
-			@Value("${mediq.storage.content-base-url}") String mediaBase) {
+			StorageAdapter storage) {
 		this.images = images;
 		this.processing = processing;
 		this.clock = clock;
-		this.mediaBase = mediaBase.endsWith("/") ? mediaBase : mediaBase + "/";
+		this.storage = storage;
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
@@ -95,6 +95,6 @@ public class CommentMedia {
 	}
 
 	private ImageInfo toImageInfo(UUID id, String original, String display, String thumbnail) {
-		return new ImageInfo(id, mediaBase + original, mediaBase + display, mediaBase + thumbnail);
+		return new ImageInfo(id, storage.publicUrl(original), storage.publicUrl(display), storage.publicUrl(thumbnail));
 	}
 }

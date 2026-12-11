@@ -1,13 +1,9 @@
 package com.mediq.user;
 
-import java.util.Collection;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import com.mediq.common.api.ImageInfo;
 import com.mediq.user.dto.AdminProfile;
-import com.mediq.user.dto.AuthorSummary;
 import com.mediq.user.dto.PublicProfile;
 
 /** Profile reads and edits of members (REQ-USR-001..003). */
@@ -27,13 +23,6 @@ public interface UserProfileService {
 
 	/** API-USR-03: public profile of another member; 404 for a missing, deleted or ADMIN account. */
 	PublicProfile getPublicProfile(UUID userId);
-
-	/** Public authors, including the anonymized account retained for content by deleted members. */
-	Map<UUID, AuthorSummary> getAuthorSummaries(Collection<UUID> accountIds);
-
-	default AuthorSummary getAuthorSummary(UUID accountId) {
-		return getAuthorSummaries(List.of(accountId)).get(accountId);
-	}
 
 	/**
 	 * API-USR-04: validates the image, stores its three variants and switches the account to it, then purges the

@@ -1,7 +1,6 @@
 package com.mediq.social;
 
-import java.util.Collection;
-import java.util.List;
+import java.util.Comparator;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -40,12 +39,8 @@ public class SocialActorAccess {
 	/** A deleted notification recipient does not block a comment. Lock remaining accounts in UUID order. */
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void lockMemberAndRecipient(UUID actorId, UUID recipientId) {
-		lockMemberAndRecipients(actorId, List.of(recipientId));
-	}
-
-	@Transactional(propagation = Propagation.MANDATORY)
-	public void lockMemberAndRecipients(UUID actorId, Collection<UUID> recipientIds) {
-		for (UUID accountId : Stream.concat(Stream.of(actorId), recipientIds.stream()).distinct().sorted().toList()) {
+		// PostgreSQL orders UUID bytes as unsigned, unlike UUID.compareTo.
+		for (UUID accountId : Stream.of(actorId, recipientId).distinct().sorted(Comparator.comparing(UUID::toString)).toList()) {
 			if (actorId.equals(accountId)) {
 				lockMember(actorId);
 			}

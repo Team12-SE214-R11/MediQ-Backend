@@ -1,21 +1,22 @@
 package com.mediq.social;
 
-import java.util.List;
 import java.util.UUID;
 
+import com.mediq.content.ContentDeletedEvent;
 import com.mediq.content.ContentRootService.RootType;
 import com.mediq.notification.NotificationDelivery;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 @Component
 public class CommentEvents {
 	private final NotificationDelivery notifications;
-	private final List<CommentDeletionParticipant> deletionParticipants;
+	private final ApplicationEventPublisher events;
 
-	public CommentEvents(NotificationDelivery notifications, List<CommentDeletionParticipant> deletionParticipants) {
+	public CommentEvents(NotificationDelivery notifications, ApplicationEventPublisher events) {
 		this.notifications = notifications;
-		this.deletionParticipants = deletionParticipants;
+		this.events = events;
 	}
 
 	public void created(UUID commentId, UUID actorId, UUID recipientId, RootType rootType, UUID rootId,
@@ -32,11 +33,6 @@ public class CommentEvents {
 	}
 
 	public void deleted(UUID commentId, UUID authorId) {
-		deletionParticipants.forEach(participant -> participant.onCommentDeleted(commentId, authorId));
-	}
-
-	public List<UUID> deletionRecipients(UUID commentId) {
-		return deletionParticipants.stream().flatMap(participant -> participant.notificationRecipients(commentId).stream())
-			.toList();
+		events.publishEvent(ContentDeletedEvent.commentDeletedByAuthor(commentId, authorId));
 	}
 }

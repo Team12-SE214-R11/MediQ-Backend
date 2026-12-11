@@ -24,15 +24,22 @@ public class MinioStorageAdapter implements StorageAdapter {
 
 	private final MinioClient minioClient;
 	private final String publicBaseUrl;
+	private final String contentBaseUrl;
 
 	/**
-	 * @param publicBaseUrl browser-facing base for public object URLs; in production Nginx handles {@code /media/}
+	 * @param publicBaseUrl browser-facing base for avatars
+	 * @param contentBaseUrl media gateway that checks the owner and lifecycle of content images
 	 */
 	public MinioStorageAdapter(MinioClient minioClient,
-			@Value("${mediq.storage.public-base-url}") String publicBaseUrl) {
+			@Value("${mediq.storage.public-base-url}") String publicBaseUrl,
+			@Value("${mediq.storage.content-base-url}") String contentBaseUrl) {
 		this.minioClient = minioClient;
-		this.publicBaseUrl = publicBaseUrl.endsWith("/") ? publicBaseUrl.substring(0, publicBaseUrl.length() - 1)
-				: publicBaseUrl;
+		this.publicBaseUrl = withTrailingSlash(publicBaseUrl);
+		this.contentBaseUrl = withTrailingSlash(contentBaseUrl);
+	}
+
+	private static String withTrailingSlash(String url) {
+		return url.endsWith("/") ? url : url + "/";
 	}
 
 	@Override
@@ -81,7 +88,7 @@ public class MinioStorageAdapter implements StorageAdapter {
 
 	@Override
 	public String publicUrl(String key) {
-		return publicBaseUrl + "/" + key;
+		return (key.startsWith("content/") ? contentBaseUrl : publicBaseUrl) + key;
 	}
 
 }

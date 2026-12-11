@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.mediq.common.api.AppException;
+import com.mediq.common.api.AuthorSummary;
 import com.mediq.common.api.Cursor;
 import com.mediq.common.api.CursorPaginationResponse;
 import com.mediq.common.api.CursorQuery;
@@ -23,8 +24,7 @@ import com.mediq.social.dto.VoteResponse;
 import com.mediq.social.entity.Comment;
 import com.mediq.social.entity.Vote.State;
 import com.mediq.social.entity.Vote.TargetType;
-import com.mediq.user.UserProfileService;
-import com.mediq.user.dto.AuthorSummary;
+import com.mediq.user.AuthorLookup;
 import jakarta.persistence.EntityManager;
 
 import org.springframework.data.domain.Limit;
@@ -42,14 +42,14 @@ public class CommentService {
 	private final CommentMedia media;
 	private final InlineImageSanitizer sanitizer;
 	private final CommentEvents events;
-	private final UserProfileService profiles;
+	private final AuthorLookup authorLookup;
 	private final VoteStatisticsService votes;
 	private final EntityManager entities;
 	private final Clock clock;
 
 	public CommentService(CommentRepository comments, CommentRevisionRepository revisions, ContentRootService roots,
 			SocialActorAccess actors, CommentMedia media, InlineImageSanitizer sanitizer, CommentEvents events,
-			UserProfileService profiles, VoteStatisticsService votes, EntityManager entities, Clock clock) {
+			AuthorLookup authorLookup, VoteStatisticsService votes, EntityManager entities, Clock clock) {
 		this.comments = comments;
 		this.revisions = revisions;
 		this.roots = roots;
@@ -57,7 +57,7 @@ public class CommentService {
 		this.media = media;
 		this.sanitizer = sanitizer;
 		this.events = events;
-		this.profiles = profiles;
+		this.authorLookup = authorLookup;
 		this.votes = votes;
 		this.entities = entities;
 		this.clock = clock;
@@ -115,12 +115,12 @@ public class CommentService {
 		List<UUID> ids = List.of(commentId);
 		VoteResponse tally = votes.summarize(TargetType.COMMENT, ids, actorId).get(commentId);
 		long replyCount = replyCounts(ids).getOrDefault(commentId, 0L);
-		return response(comment, profiles.getAuthorSummary(actorId), images, tally, replyCount);
+		return response(comment, author(actorId), images, tally, replyCount);
 	}
 
 	@Transactional
 	public void delete(UUID actorId, UUID commentId) {
-		actors.lockMemberAndRecipients(actorId, events.deletionRecipients(commentId));
+		actors.lockMember(actorId);
 		Comment comment = lockActiveComment(commentId);
 		requireOwner(actorId, comment);
 		comment.softDelete(Comment.DeleteReason.USER_DELETED, clock.instant());
@@ -154,7 +154,11 @@ public class CommentService {
 		media.attach(actorId, comment.getId(), imageIds);
 		appendRevision(comment, actorId, images);
 		events.created(comment.getId(), actorId, recipientId, type, rootId, parentId);
-		return response(comment, profiles.getAuthorSummary(actorId), images, new VoteResponse(0, 0, 0, State.NONE), 0);
+		return response(comment, author(actorId), images, new VoteResponse(0, 0, 0, State.NONE), 0);
+	}
+
+	private AuthorSummary author(UUID actorId) {
+		return authorLookup.findAuthors(List.of(actorId)).get(actorId);
 	}
 
 	private void appendRevision(Comment comment, UUID actorId, List<ImageInfo> images) {
@@ -176,7 +180,7 @@ public class CommentService {
 		List<Comment> visible = rows.stream().limit(query.size()).toList();
 		List<UUID> ids = visible.stream().map(Comment::getId).toList();
 		List<UUID> authors = visible.stream().map(Comment::getAuthorId).distinct().toList();
-		Map<UUID, AuthorSummary> summaries = profiles.getAuthorSummaries(authors);
+		Map<UUID, AuthorSummary> summaries = authorLookup.findAuthors(authors);
 		Map<UUID, List<ImageInfo>> images = media.list(ids);
 		Map<UUID, VoteResponse> tallies = votes.summarize(TargetType.COMMENT, ids, viewer);
 		Map<UUID, Long> counts = replyCounts(ids);

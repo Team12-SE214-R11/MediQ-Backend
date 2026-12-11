@@ -13,6 +13,9 @@ import java.util.UUID;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
 import org.junit.jupiter.api.Test;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -22,6 +25,9 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -30,9 +36,21 @@ import org.springframework.transaction.annotation.Transactional;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
+@Testcontainers
 class CommentIntegrationTest {
 
 	private static final String API = "/api/v1/comments";
+
+	// The report test commits immutable revisions and audit rows to exercise AFTER_COMMIT delivery.
+	@Container
+	private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
+
+	@DynamicPropertySource
+	static void configureDatasource(DynamicPropertyRegistry registry) {
+		registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+		registry.add("spring.datasource.username", POSTGRES::getUsername);
+		registry.add("spring.datasource.password", POSTGRES::getPassword);
+	}
 
 	@Autowired
 	private MockMvc mvc;
@@ -231,29 +249,49 @@ class CommentIntegrationTest {
 	}
 
 	@Test
-	void deletingCommentResolvesOnlyItsOwnOpenReportAndNotifiesBothParties() throws Exception {
+	void deletingCommentAuditsEachOpenReportAndNotifiesOnlyAfterCommit() throws Exception {
 		UUID owner = account(Role.NORMAL_USER);
 		UUID reporter = account(Role.NORMAL_USER);
+		UUID otherReporter = account(Role.NORMAL_USER);
+		UUID deletedReporter = account(Role.NORMAL_USER);
 		UUID question = question(owner);
 		UUID parent = createRootComment(question, owner, "Reported comment");
 		UUID reply = addReply(parent, owner, Role.NORMAL_USER);
 		UUID selected = report(reporter, parent);
+		UUID pending = report(otherReporter, parent);
+		UUID removed = report(deletedReporter, parent);
 		UUID cascaded = report(reporter, reply);
+		sql.update("update accounts set status = 'DELETED' where id = ?", deletedReporter);
 		sql.update("update reports set status = 'REVIEWING', reviewed_at = now() where id = ?", selected);
 
 		mvc.perform(delete(API + "/{id}", parent).with(as(owner, Role.NORMAL_USER)))
 			.andExpect(status().isNoContent());
 
-		assertThat(sql.queryForObject("select status from reports where id = ?", String.class, selected))
-			.isEqualTo("RESOLVED");
+		assertThat(sql.queryForList("""
+				select id from reports where target_id = ? and status = 'RESOLVED'
+				  and reviewed_at is not null and handled_by is null
+				""", UUID.class, parent)).containsExactlyInAnyOrder(selected, pending, removed);
+		assertThat(sql.queryForList("""
+				select target_id from audit_logs where actor_id is null and action = 'REPORT_RESOLVED'
+				  and target_type = 'REPORT' and target_id in (?, ?, ?, ?)
+				""", UUID.class, selected, pending, removed, cascaded)).containsExactlyInAnyOrder(selected, pending, removed);
 		assertThat(sql.queryForObject("select status from reports where id = ?", String.class, cascaded))
 			.isEqualTo("PENDING");
+		assertThat(sql.queryForObject("select count(*) from notifications where related_id = ?", Long.class, parent))
+			.isZero();
+
+		TestTransaction.flagForCommit();
+		TestTransaction.end();
+
 		assertThat(notificationCount(selected, "REPORT_RESOLVED", reporter)).isEqualTo(1);
-		assertThat(notificationCount(selected, "REPORT_AGAINST_YOU_RESOLVED", owner)).isEqualTo(1);
+		assertThat(notificationCount(pending, "REPORT_RESOLVED", otherReporter)).isEqualTo(1);
+		assertThat(notificationCount(removed, "REPORT_RESOLVED", deletedReporter)).isZero();
+		assertThat(notificationCount(parent, "REPORT_AGAINST_YOU_RESOLVED", owner)).isEqualTo(1);
 		assertThat(sql.queryForObject("""
-				select count(*) from notifications where event_id = ? and actor_id is null
-				  and related_type = 'COMMENT' and related_id = ?
-				""", Long.class, selected, parent)).isEqualTo(2);
+				select count(*) from notifications where related_type = 'COMMENT' and related_id = ?
+				""", Long.class, parent)).isEqualTo(3);
+		assertThat(sql.queryForObject("select count(*) from notifications where related_id = ? and actor_id is not null",
+				Long.class, parent)).isZero();
 		assertThat(sql.queryForObject("select count(*) from notifications where event_id = ?", Long.class, cascaded))
 			.isZero();
 	}

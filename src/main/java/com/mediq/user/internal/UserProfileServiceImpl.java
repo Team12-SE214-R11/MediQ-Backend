@@ -1,9 +1,6 @@
 package com.mediq.user.internal;
 
-import java.util.Collection;
-import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.ImageInfo;
@@ -12,13 +9,10 @@ import com.mediq.common.storage.ImageVariantProcessor;
 import com.mediq.common.storage.StorageAdapter;
 import com.mediq.security.Role;
 import com.mediq.user.AccountRepository;
-import com.mediq.user.AccountRepository.AuthorView;
-import com.mediq.user.AccountStatus;
 import com.mediq.user.DoctorBadgeLookup.DoctorBadge;
 import com.mediq.user.DoctorBadgeLookup;
 import com.mediq.user.UserProfileService;
 import com.mediq.user.dto.AdminProfile;
-import com.mediq.user.dto.AuthorSummary;
 import com.mediq.user.dto.PublicProfile;
 import com.mediq.user.entity.Account;
 import org.slf4j.Logger;
@@ -84,22 +78,6 @@ public class UserProfileServiceImpl implements UserProfileService {
 		return toProfile(requireMember(userId));
 	}
 
-	@Override
-	@Transactional(readOnly = true)
-	public Map<UUID, AuthorSummary> getAuthorSummaries(Collection<UUID> accountIds) {
-		if (accountIds.isEmpty()) {
-			return Map.of();
-		}
-		return accountRepository.findAuthorViews(accountIds).stream().collect(Collectors.toMap(AuthorView::getId, account -> {
-			if (account.getStatus() == AccountStatus.DELETED) {
-				return new AuthorSummary(account.getId(), account.getUsername(), account.getDisplayName(), null, false);
-			}
-			DoctorBadge badge = doctorBadgeLookup.badgeOf(account.getId(), account.getRole());
-			return new AuthorSummary(account.getId(), account.getUsername(), account.getDisplayName(),
-					avatarUrl(account.getAvatarKey()), badge.verifiedDoctor());
-		}));
-	}
-
 	/**
 	 * Not {@code @Transactional}: storage calls must not run inside a database transaction (code_conventions 4).
 	 * Order: upload the new objects, switch the key in one short transaction, then purge the old ones. A failure
@@ -163,14 +141,11 @@ public class UserProfileServiceImpl implements UserProfileService {
 	}
 
 	private PublicProfile toProfile(Account account) {
+		String avatarUrl = account.getAvatarKey() == null ? null
+				: storage.publicUrl(account.getAvatarKey() + THUMBNAIL_FILE);
 		DoctorBadge badge = doctorBadgeLookup.badgeOf(account.getId(), account.getRole());
-		return new PublicProfile(account.getId(), account.getUsername(), account.getDisplayName(),
-				avatarUrl(account.getAvatarKey()), account.getBio(), badge.verifiedDoctor(), account.getStatus(),
-				badge.doctorProfileUrl());
-	}
-
-	private String avatarUrl(String key) {
-		return key == null ? null : storage.publicUrl(key + THUMBNAIL_FILE);
+		return new PublicProfile(account.getId(), account.getUsername(), account.getDisplayName(), avatarUrl,
+				account.getBio(), badge.verifiedDoctor(), account.getStatus(), badge.doctorProfileUrl());
 	}
 
 	private void removeQuietly(String prefix) {

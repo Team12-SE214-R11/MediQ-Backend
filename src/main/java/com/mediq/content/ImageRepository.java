@@ -6,7 +6,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.content.entity.Image;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,17 +28,13 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 			@Param("thumbnailKey") String thumbnailKey, @Param("mimeType") String mimeType,
 			@Param("sizeBytes") long sizeBytes);
 
-	@Modifying(flushAutomatically = true)
-	@Query(value = """
-			update images set status = 'CONFIRMED', owner_type = :ownerType, owner_id = :ownerId
-			where id = :id and uploader_id = :uploaderId and status = 'PENDING' and owner_id is null
-			""", nativeQuery = true)
-	int confirmPending(@Param("id") UUID id, @Param("uploaderId") UUID uploaderId,
-			@Param("ownerType") String ownerType, @Param("ownerId") UUID ownerId);
-
 	@Query(value = """
 			select image.* from images image
-			where image.id = :id and image.status = 'CONFIRMED' and image.deleted_at is null
+			where image.id = :id and image.deleted_at is null
+			  and (image.status = 'CONFIRMED' or (image.status = 'DETACHED' and exists (
+			    select 1 from revisions r
+			    where r.content_type = image.owner_type and r.content_id = image.owner_id
+			      and image.id = any(r.image_ids))))
 			  and (
 			    (image.owner_type = 'QUESTION' and exists (
 			      select 1 from questions q where q.id = image.owner_id and q.status = 'ACTIVE'))
@@ -85,4 +83,20 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 		String getDisplayKey();
 		String getThumbnailKey();
 	}
+
+	/** Lock in a consistent order even when concurrent requests list the same images in reverse (NFR-06.14). */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select image from Image image where image.id in :ids order by image.id")
+	List<Image> lockAllByIdIn(@Param("ids") Collection<UUID> ids);
+
+	@Query("""
+			select image from Image image
+			where image.ownerType = :ownerType and image.ownerId = :ownerId and image.status = :status
+			""")
+	List<Image> findByOwnerAndStatus(@Param("ownerType") Image.OwnerType ownerType, @Param("ownerId") UUID ownerId,
+			@Param("status") Image.Status status);
+
+	@Query("select image from Image image where image.id in :ids and image.status in :statuses")
+	List<Image> findAllByIdInAndStatusIn(@Param("ids") Collection<UUID> ids,
+			@Param("statuses") Collection<Image.Status> statuses);
 }

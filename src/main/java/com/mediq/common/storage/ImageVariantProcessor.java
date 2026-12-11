@@ -73,7 +73,10 @@ public final class ImageVariantProcessor {
 
 	}
 
-	/** {@code type} is the upload's format and {@code original} is the upload without private metadata. */
+	/**
+	 * {@code type} is the upload's format and {@code original} is the upload without private metadata. {@code display}
+	 * and {@code thumbnail} are {@code null} when only the original was asked for ({@link #processOriginalOnly}).
+	 */
 	public record ProcessedImage(ImageType type, byte[] original, byte[] display, byte[] thumbnail) {
 	}
 
@@ -85,21 +88,34 @@ public final class ImageVariantProcessor {
 	 *         UNSUPPORTED_FILE_TYPE
 	 */
 	public static ProcessedImage process(byte[] content) {
-		return process(content, true, "Vui lòng chọn ảnh đại diện.");
+		return process(content, true, "Vui lòng chọn ảnh đại diện.", true);
+	}
+
+	/**
+	 * Validates an upload exactly like {@link #processContent} (type by magic bytes, not animated, decodable, size
+	 * limits) and returns it without private metadata, but builds no display or thumbnail variant. For private files
+	 * that are stored as they are, such as license evidence.
+	 */
+	public static ProcessedImage processOriginalOnly(byte[] content) {
+		return process(content, false, "Vui lòng chọn ảnh.", false);
 	}
 
 	/** Produces content variants without changing the format or enlarging the source image. */
 	public static ProcessedImage processContent(byte[] content) {
-		return process(content, false, "Vui lòng chọn ảnh.");
+		return process(content, false, "Vui lòng chọn ảnh.", true);
 	}
 
-	private static ProcessedImage process(byte[] content, boolean avatar, String missingMessage) {
+	private static ProcessedImage process(byte[] content, boolean avatar, String missingMessage,
+			boolean withVariants) {
 		ImageType type = requireType(content, missingMessage);
 		ByteBuffer containerExif = StaticImageFormat.requireNotAnimated(content, type);
 		int orientation = ExifOrientation.read(content, type, containerExif);
 		acquireSlot(MAX_WAIT);
 		try {
 			BufferedImage image = decode(content, type);
+			if (!withVariants) {
+				return new ProcessedImage(type, ImageMetadata.strip(content, type, orientation), null, null);
+			}
 			ImageType variantType = avatar ? ImageType.JPEG : type;
 			byte[] display = variant(image, DISPLAY_MAX_SIDE, orientation, variantType);
 			byte[] thumbnail = variant(image, THUMBNAIL_MAX_SIDE, orientation, variantType);

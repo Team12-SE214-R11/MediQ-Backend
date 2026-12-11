@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.mediq.common.api.AppException;
+import com.mediq.common.api.AuthorSummary;
 import com.mediq.common.api.Cursor;
 import com.mediq.common.api.CursorPaginationResponse;
 import com.mediq.common.api.CursorQuery;
@@ -18,8 +19,7 @@ import com.mediq.social.dto.BookmarkItem;
 import com.mediq.social.dto.BookmarkRequest;
 import com.mediq.social.dto.BookmarkState;
 import com.mediq.social.entity.Bookmark;
-import com.mediq.user.UserProfileService;
-import com.mediq.user.dto.AuthorSummary;
+import com.mediq.user.AuthorLookup;
 
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
@@ -33,14 +33,14 @@ public class BookmarkService {
 	private final BookmarkRepository bookmarks;
 	private final ContentRootService roots;
 	private final SocialActorAccess actors;
-	private final UserProfileService profiles;
+	private final AuthorLookup authorLookup;
 
 	public BookmarkService(BookmarkRepository bookmarks, ContentRootService roots, SocialActorAccess actors,
-			UserProfileService profiles) {
+			AuthorLookup authorLookup) {
 		this.bookmarks = bookmarks;
 		this.roots = roots;
 		this.actors = actors;
-		this.profiles = profiles;
+		this.authorLookup = authorLookup;
 	}
 
 	@Transactional
@@ -73,7 +73,7 @@ public class BookmarkService {
 			.map(Root::authorId)
 			.distinct()
 			.toList();
-		Map<UUID, AuthorSummary> authors = profiles.getAuthorSummaries(authorIds);
+		Map<UUID, AuthorSummary> authors = authorLookup.findAuthors(authorIds);
 		return CursorPaginationResponse.of(rows, query, bookmark -> toItem(bookmark, available, authors),
 				bookmark -> new Cursor(bookmark.getCreatedAt(), bookmark.getId()));
 	}

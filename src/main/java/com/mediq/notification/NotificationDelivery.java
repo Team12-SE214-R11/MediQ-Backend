@@ -36,11 +36,4 @@ public class NotificationDelivery {
 				"Phản hồi mới", "Có phản hồi mới cho bình luận của bạn.");
 	}
 
-	public void commentReportResolved(UUID reportId, UUID reporterId, UUID commentAuthorId, UUID commentId) {
-		notifications.insertIfDeliverable(Type.REPORT_RESOLVED, reportId, null, reporterId, RelatedType.COMMENT, commentId,
-				"Báo cáo đã được giải quyết", "Bình luận mà bạn báo cáo đã được tác giả xóa.");
-		notifications.insertIfDeliverable(Type.REPORT_AGAINST_YOU_RESOLVED, reportId, null, commentAuthorId,
-				RelatedType.COMMENT, commentId, "Báo cáo đã được giải quyết",
-				"Báo cáo liên quan đến bình luận đã xóa của bạn đã được giải quyết.");
-	}
 }

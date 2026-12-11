@@ -4,10 +4,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.mediq.common.api.AuthorSummary;
 import com.mediq.common.api.ImageInfo;
 import com.mediq.content.ContentRootService.RootType;
 import com.mediq.social.entity.Vote.State;
-import com.mediq.user.dto.AuthorSummary;
 
 public record CommentResponse(UUID id, RootType rootType, UUID rootId, UUID parentCommentId, String content,
 		AuthorSummary author, List<ImageInfo> images, long upvoteCount, long downvoteCount, long score, State myVote,

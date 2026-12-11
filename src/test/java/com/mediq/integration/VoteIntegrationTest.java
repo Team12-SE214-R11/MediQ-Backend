@@ -3,7 +3,13 @@ package com.mediq.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -13,6 +19,7 @@ import java.util.stream.IntStream;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
+import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
 import com.mediq.social.VoteRepository;
 import com.mediq.social.VoteService;
@@ -24,14 +31,18 @@ import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @Testcontainers
 class VoteIntegrationTest {
 
@@ -53,6 +64,12 @@ class VoteIntegrationTest {
 	private VoteRepository voteRows;
 	@Autowired
 	private JdbcTemplate sql;
+	@Autowired
+	private JwtTokenProvider tokens;
+	@Autowired
+	private JsonMapper json;
+	@LocalServerPort
+	private int port;
 
 	@Test
 	void serializesTenVotersAndTenRetriesOnAnArticleWithoutLosingScore() throws Exception {
@@ -61,13 +78,22 @@ class VoteIntegrationTest {
 		List<UUID> accounts = IntStream.range(0, 10)
 			.mapToObj(index -> index == 0 ? author : insertMember(Role.NORMAL_USER)).toList();
 
-		assertThat(voteConcurrently(accounts, article, State.UPVOTE)).extracting(VoteResponse::score)
-			.containsExactlyInAnyOrder(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L);
-		assertThat(sql.queryForObject("select score from articles where id = ?", Integer.class, article)).isEqualTo(10);
+		List<String> voters = accounts.stream()
+			.map(id -> tokens.issueAccessToken(id, id.equals(author) ? Role.VERIFIED_DOCTOR : Role.NORMAL_USER, "ACTIVE").token())
+			.toList();
+		URI detail = URI.create("http://127.0.0.1:" + port + "/api/v1/articles/" + article);
+		URI vote = URI.create(detail + "/vote");
+		try (HttpClient http = HttpClient.newHttpClient()) {
+			assertThat(voteConcurrently(http, vote, voters, State.UPVOTE)).extracting(VoteResponse::score)
+				.containsExactlyInAnyOrder(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L);
+			assertThat(sql.queryForObject("select score from articles where id = ?", Integer.class, article)).isEqualTo(10);
 
-		List<UUID> sameVoter = IntStream.range(0, 10).mapToObj(index -> author).toList();
-		assertThat(voteConcurrently(sameVoter, article, State.DOWNVOTE))
-			.containsOnly(new VoteResponse(9, 1, 8, State.DOWNVOTE));
+			List<String> retries = Collections.nCopies(10, voters.getFirst());
+			assertThat(voteConcurrently(http, vote, retries, State.DOWNVOTE))
+				.containsOnly(new VoteResponse(9, 1, 8, State.DOWNVOTE));
+			assertArticleVotes(http, detail, voters.getFirst(), State.DOWNVOTE);
+			assertArticleVotes(http, detail, voters.getLast(), State.UPVOTE);
+		}
 		assertThat(sql.queryForObject("select score from articles where id = ?", Integer.class, article)).isEqualTo(8);
 		assertThat(sql.queryForObject("select count(*) from votes where target_id = ?", Long.class, article)).isEqualTo(10);
 		assertNoNotifications(author);
@@ -115,14 +141,20 @@ class VoteIntegrationTest {
 					ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
 	}
 
-	private List<VoteResponse> voteConcurrently(List<UUID> accounts, UUID article, State state) throws Exception {
-		CountDownLatch ready = new CountDownLatch(accounts.size());
+	private List<VoteResponse> voteConcurrently(HttpClient http, URI uri, List<String> voters, State state) throws Exception {
+		CountDownLatch ready = new CountDownLatch(voters.size());
 		CountDownLatch start = new CountDownLatch(1);
-		try (var executor = Executors.newFixedThreadPool(accounts.size())) {
-			var requests = accounts.stream().map(account -> executor.submit(() -> {
+		try (var executor = Executors.newFixedThreadPool(voters.size())) {
+			var requests = voters.stream().map(token -> executor.submit(() -> {
+				HttpRequest vote = request(uri, token)
+					.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+					.PUT(HttpRequest.BodyPublishers.ofString("{\"state\":\"" + state + "\"}"))
+					.build();
 				ready.countDown();
 				assertThat(start.await(20, TimeUnit.SECONDS)).isTrue();
-				return votes.setVote(account, TargetType.ARTICLE, article, state);
+				var response = http.send(vote, HttpResponse.BodyHandlers.ofByteArray());
+				assertThat(response.statusCode()).isEqualTo(200);
+				return json.readValue(response.body(), VoteResponse.class);
 			})).toList();
 			assertThat(ready.await(20, TimeUnit.SECONDS)).isTrue();
 			start.countDown();
@@ -132,6 +164,20 @@ class VoteIntegrationTest {
 			}
 			return results;
 		}
+	}
+
+	private void assertArticleVotes(HttpClient http, URI uri, String token, State myVote) throws Exception {
+		var response = http.send(request(uri, token).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+		assertThat(response.statusCode()).isEqualTo(200);
+		var article = json.readTree(response.body());
+		assertThat(article.required("upvoteCount").intValue()).isEqualTo(9);
+		assertThat(article.required("downvoteCount").intValue()).isEqualTo(1);
+		assertThat(article.required("score").intValue()).isEqualTo(8);
+		assertThat(article.required("myVote").asString()).isEqualTo(myVote.name());
+	}
+
+	private static HttpRequest.Builder request(URI uri, String token) {
+		return HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20)).header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
 	}
 
 	private UUID insertMember(Role role) {
