@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.mediq.common.api.AuthorSummary;
 import com.mediq.moderation.entity.Report;
 
 /**

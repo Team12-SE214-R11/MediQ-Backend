@@ -12,12 +12,12 @@ import java.util.UUID;
 
 import com.mediq.audit.AuditLogService;
 import com.mediq.audit.dto.AuditLogSummary;
+import com.mediq.common.api.AuthorSummary;
 import com.mediq.content.ContentModerationService;
 import com.mediq.content.ContentModerationService.ImageOwnerType;
 import com.mediq.content.ContentModerationService.RootContentView;
 import com.mediq.content.ContentModerationService.RootKind;
 import com.mediq.moderation.dto.AdminAccountDetail;
-import com.mediq.moderation.dto.AuthorSummary;
 import com.mediq.moderation.dto.ReportDetail;
 import com.mediq.moderation.dto.ReportHistoryEntry;
 import com.mediq.moderation.dto.ReportSummary;

@@ -17,10 +17,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.common.api.AuthorSummary;
 import com.mediq.common.api.ImageInfo;
 import com.mediq.common.api.PageQuery;
 import com.mediq.common.api.PaginationResponse;
-import com.mediq.moderation.dto.AuthorSummary;
 import com.mediq.moderation.dto.ContentRemovalResponse;
 import com.mediq.moderation.dto.DashboardResponse;
 import com.mediq.moderation.dto.DashboardResponse.AccountRoleCounts;

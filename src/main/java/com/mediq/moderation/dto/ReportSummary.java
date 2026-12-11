@@ -3,6 +3,7 @@ package com.mediq.moderation.dto;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.mediq.common.api.AuthorSummary;
 import com.mediq.moderation.entity.Report;
 
 /**
