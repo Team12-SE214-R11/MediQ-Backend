@@ -137,6 +137,20 @@ class ContentRepositoryIntegrationTest {
 	}
 
 	@Test
+	void aWeaklySimilarTagIsNotATypoMatch() {
+		UUID nutrition = UUID.randomUUID();
+		sql.update("insert into tags (id, name) values (?, 'Dinh dưỡng')", nutrition);
+
+		// Trigram similarity of "dai thao duong" and "dinh duong" is only 0.33: unrelated, not a typo.
+		assertThat(tags.searchRanked("dai thao duong", "dai thao duong", PageRequest.of(0, 20)).getContent())
+			.isEmpty();
+		// A real typo of the same name still matches.
+		assertThat(tags.searchRanked("dinh duog", "dinh duog", PageRequest.of(0, 20)).getContent())
+			.extracting(SearchRow::getId)
+			.containsExactly(nutrition);
+	}
+
+	@Test
 	void likeWildcardsInTheKeywordAreLiteral() {
 		UUID author = insertAccount();
 		insertQuestion(author, "Đau đầu", "Nội dung", Instant.now());

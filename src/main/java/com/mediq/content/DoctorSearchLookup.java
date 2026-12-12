@@ -11,8 +11,8 @@ public interface DoctorSearchLookup {
 
 	/**
 	 * Visible profiles ({@code hidden = false}, BR-32) of ACTIVE accounts that hold the VERIFIED_DOCTOR role, whose
-	 * name, username, specialty, title or workplace contains {@code q} ignoring case and diacritics, or whose name or
-	 * specialty resembles it (a typo). Best match first, then newest.
+	 * display name or username contains {@code q} ignoring case and diacritics, or whose display name resembles it (a
+	 * typo); the specialty, title and workplace are not searched (API-SOC-22). Best match first, then newest.
 	 *
 	 * @param likeText {@code q} with LIKE wildcards escaped by {@code !}
 	 */
