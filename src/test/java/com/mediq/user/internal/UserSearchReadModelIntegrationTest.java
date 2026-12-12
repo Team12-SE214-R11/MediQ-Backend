@@ -135,6 +135,23 @@ class UserSearchReadModelIntegrationTest {
 	}
 
 	@Test
+	void aSuspendedDoctorIsNotListedAsADoctorSoItStaysAUserEvenInAll() {
+		UUID active = account("Lý Hoàng Một", "VERIFIED_DOCTOR");
+		profile(active, false);
+		UUID suspended = account("Lý Hoàng Hai", "VERIFIED_DOCTOR");
+		profile(suspended, false);
+		sql.update("update accounts set status = 'SUSPENDED' where id = ?", suspended);
+
+		// DOCTORS lists only the ACTIVE one, so ALL must not drop the suspended doctor from the user part.
+		assertThat(ids("ly hoang", true)).containsExactly(suspended);
+		var page = model.searchUsers("ly hoang", "ly hoang", false, PageRequest.of(0, 20));
+		assertThat(page.getContent()).extracting(UserHit::accountId).containsExactlyInAnyOrder(active, suspended);
+		assertThat(page.getContent()).filteredOn(hit -> hit.accountId().equals(suspended))
+			.singleElement()
+			.satisfies(hit -> assertThat(hit.suspended()).isTrue());
+	}
+
+	@Test
 	void wildcardsAreLiteralAndTheTotalCountsEveryMatch() {
 		account("Vũ Văn Một", "NORMAL_USER");
 		account("Vũ Văn Hai", "NORMAL_USER");

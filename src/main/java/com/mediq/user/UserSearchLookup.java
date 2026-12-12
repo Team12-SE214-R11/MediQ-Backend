@@ -15,7 +15,8 @@ public interface UserSearchLookup {
 	 * doctor who hid their profile (BR-32) is not listed. Best match first, then newest.
 	 *
 	 * @param likeText {@code q} with LIKE wildcards escaped by {@code !}
-	 * @param excludeDoctors leave out the doctors the DOCTORS category already lists, so that {@code category=ALL}
+	 * @param excludeDoctors leave out the doctors the DOCTORS category already lists (visible profile, ACTIVE account),
+	 *        so that {@code category=ALL}
 	 *        does not show one person twice
 	 */
 	Page<UserHit> searchUsers(String q, String likeText, boolean excludeDoctors, Pageable pageable);

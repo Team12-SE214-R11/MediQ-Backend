@@ -28,7 +28,7 @@ class UserSearchReadModel implements UserSearchLookup {
 			where a.role <> 'ADMIN' and a.status in ('ACTIVE', 'SUSPENDED') and a.deleted_at is null
 			  and not exists (select 1 from doctor_profiles p where p.account_id = a.id and p.hidden)
 			  and (not :excludeDoctors
-			       or not (a.role = 'VERIFIED_DOCTOR'
+			       or not (a.role = 'VERIFIED_DOCTOR' and a.status = 'ACTIVE'
 			               and exists (select 1 from doctor_profiles p where p.account_id = a.id)))
 			  and (fn_unaccent_immutable(lower(a.display_name)) %1$s
 			       or fn_unaccent_immutable(lower(a.username)) %1$s
