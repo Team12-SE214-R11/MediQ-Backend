@@ -2,6 +2,10 @@ package com.mediq.verification;
 
 import java.util.UUID;
 
+import com.mediq.common.api.CursorPaginationResponse;
+import com.mediq.common.api.CursorQuery;
+import com.mediq.content.ArticleService;
+import com.mediq.content.dto.ArticleSummary;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
 import com.mediq.verification.dto.DoctorProfileView;
@@ -19,6 +23,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -32,8 +37,11 @@ public class DoctorProfileController {
 
 	private final DoctorProfileService doctorProfileService;
 
-	public DoctorProfileController(DoctorProfileService doctorProfileService) {
+	private final ArticleService articleService;
+
+	public DoctorProfileController(DoctorProfileService doctorProfileService, ArticleService articleService) {
 		this.doctorProfileService = doctorProfileService;
+		this.articleService = articleService;
 	}
 
 	@PutMapping("/me/visibility")
@@ -54,6 +62,19 @@ public class DoctorProfileController {
 		return ResponseEntity.ok()
 			.cacheControl(CacheControl.noStore())
 			.body(doctorProfileService.getProfile(UUID.fromString(jwt.getSubject()), role, userId));
+	}
+
+	/** Articles of one doctor; 404 under the same rule as the profile itself, so a hidden profile leaks nothing. */
+	@GetMapping("/{userId}/articles")
+	@PreAuthorize("hasAnyRole('NORMAL_USER', 'VERIFIED_DOCTOR', 'ADMIN')")
+	public ResponseEntity<CursorPaginationResponse<ArticleSummary>> listArticles(@AuthenticationPrincipal Jwt jwt,
+			@PathVariable UUID userId, @RequestParam(required = false) UUID tagId, @Valid CursorQuery query) {
+		Role role = Role.valueOf(jwt.getClaimAsString(JwtTokenProvider.CLAIM_ROLE));
+		UUID viewerId = UUID.fromString(jwt.getSubject());
+		doctorProfileService.requireViewable(viewerId, role, userId);
+		return ResponseEntity.ok()
+			.cacheControl(CacheControl.noStore())
+			.body(articleService.listByAuthor(viewerId, userId, tagId, query));
 	}
 
 }

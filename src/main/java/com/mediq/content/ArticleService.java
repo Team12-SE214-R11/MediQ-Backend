@@ -14,6 +14,12 @@ public interface ArticleService {
 	/** Feed of active articles, newest first; {@code tagId} narrows it to one tag (API-SOC-09). */
 	CursorPaginationResponse<ArticleSummary> list(UUID viewerId, UUID tagId, CursorQuery query);
 
+	/**
+	 * Active articles of one author, newest first, optionally narrowed by {@code tagId}. The caller has already
+	 * checked that the author's Doctor Profile may be seen by the viewer; this does not.
+	 */
+	CursorPaginationResponse<ArticleSummary> listByAuthor(UUID viewerId, UUID authorId, UUID tagId, CursorQuery query);
+
 	/** One active article; a missing or deleted one is {@code 404 NOT_FOUND} (API-SOC-10, BR-11). */
 	ArticleDetail get(UUID viewerId, UUID articleId);
 

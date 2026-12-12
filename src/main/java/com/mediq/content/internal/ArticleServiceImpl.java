@@ -79,6 +79,31 @@ public class ArticleServiceImpl implements ArticleService {
 					? articles.findFeedByTagAfter(tagId, after.get().createdAt(), after.get().id(), limit)
 					: articles.findFeedByTag(tagId, limit);
 		}
+		return page(rows, viewerId, query);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public CursorPaginationResponse<ArticleSummary> listByAuthor(UUID viewerId, UUID authorId, UUID tagId,
+			CursorQuery query) {
+		Optional<Cursor> after = query.after();
+		Limit limit = Limit.of(query.fetchSize());
+		List<Article> rows;
+		if (tagId == null) {
+			rows = after.isPresent()
+					? articles.findFeedByAuthorAfter(authorId, after.get().createdAt(), after.get().id(), limit)
+					: articles.findFeedByAuthor(authorId, limit);
+		}
+		else {
+			rows = after.isPresent()
+					? articles.findFeedByAuthorAndTagAfter(authorId, tagId, after.get().createdAt(), after.get().id(),
+							limit)
+					: articles.findFeedByAuthorAndTag(authorId, tagId, limit);
+		}
+		return page(rows, viewerId, query);
+	}
+
+	private CursorPaginationResponse<ArticleSummary> page(List<Article> rows, UUID viewerId, CursorQuery query) {
 		ContentView view = view(rows, viewerId);
 		return CursorPaginationResponse.of(rows, query, article -> toSummary(article, view),
 				article -> new Cursor(article.getCreatedAt(), article.getId()));

@@ -387,6 +387,29 @@ class DoctorProfileServiceImplTest {
 	}
 
 	@Test
+	void requireViewableFollowsTheSameRuleAsTheProfile() {
+		userExists();
+		when(profiles.findByAccountId(DOCTOR)).thenReturn(Optional.of(hiddenProfile()));
+		approvedRequestExists();
+
+		assertThatThrownBy(() -> service.requireViewable(VIEWER, Role.NORMAL_USER, DOCTOR))
+			.isInstanceOfSatisfying(AppException.class,
+					ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
+		service.requireViewable(VIEWER, Role.ADMIN, DOCTOR);
+		service.requireViewable(DOCTOR, Role.VERIFIED_DOCTOR, DOCTOR);
+	}
+
+	@Test
+	void requireViewableIsNotFoundWithoutAProfile() {
+		userExists();
+		when(profiles.findByAccountId(DOCTOR)).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.requireViewable(VIEWER, Role.NORMAL_USER, DOCTOR))
+			.isInstanceOfSatisfying(AppException.class,
+					ex -> assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.NOT_FOUND));
+	}
+
+	@Test
 	void aHiddenProfileIsNotFoundForOthersButOpenToTheOwnerAndAnAdmin() {
 		userExists();
 		when(profiles.findByAccountId(DOCTOR)).thenReturn(Optional.of(hiddenProfile()));
