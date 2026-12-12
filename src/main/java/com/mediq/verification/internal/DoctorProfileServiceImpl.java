@@ -140,15 +140,10 @@ public class DoctorProfileServiceImpl implements DoctorProfileService {
 	public DoctorProfileView getProfile(UUID viewerId, Role viewerRole, UUID userId) {
 		// 404 for a missing, deleted or ADMIN account.
 		PublicProfile user = userProfiles.getPublicProfile(userId);
-		DoctorProfile profile = profiles.findByAccountId(userId).orElseThrow(AppException::notFound);
+		DoctorProfile profile = visibleProfile(viewerId, viewerRole, userId);
 		boolean owner = viewerId.equals(userId);
-		if (profile.isHidden() && !owner && viewerRole != Role.ADMIN) {
-			throw AppException.notFound();
-		}
 		// What the Admin approved last; a newer UPDATE that is still pending never replaces it.
-		DoctorVerification basis = verifications
-			.findFirstByAccountIdAndStatusInOrderBySubmittedAtDescIdDesc(userId, BASIS)
-			.orElseThrow(AppException::notFound);
+		DoctorVerification basis = approvedBasis(userId);
 		boolean revoked = basis.getStatus() == VerificationStatus.REVOKED;
 		int years = Math.max(0, Year.now(clock.withZone(ZoneOffset.UTC)).getValue() - profile.getPracticeStartYear());
 		Boolean pendingUpdate = owner ? verifications.existsByAccountIdAndTypeAndStatus(userId,
@@ -160,6 +155,28 @@ public class DoctorProfileServiceImpl implements DoctorProfileService {
 				VerificationServiceImpl.mask(profile.getLicenseNumber()), user.bio(),
 				(int) Math.min(Integer.MAX_VALUE, articleCounts.countActiveArticles(userId)), basis.getStatus().name(),
 				profile.isHidden(), revoked ? REVOKED_LABEL : null, pendingUpdate);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public void requireViewable(UUID viewerId, Role viewerRole, UUID userId) {
+		userProfiles.getPublicProfile(userId);
+		visibleProfile(viewerId, viewerRole, userId);
+		approvedBasis(userId);
+	}
+
+	/** A hidden profile is seen only by its owner and an ADMIN; anyone else, like a missing one, gets 404. */
+	private DoctorProfile visibleProfile(UUID viewerId, Role viewerRole, UUID userId) {
+		DoctorProfile profile = profiles.findByAccountId(userId).orElseThrow(AppException::notFound);
+		if (profile.isHidden() && !viewerId.equals(userId) && viewerRole != Role.ADMIN) {
+			throw AppException.notFound();
+		}
+		return profile;
+	}
+
+	private DoctorVerification approvedBasis(UUID userId) {
+		return verifications.findFirstByAccountIdAndStatusInOrderBySubmittedAtDescIdDesc(userId, BASIS)
+			.orElseThrow(AppException::notFound);
 	}
 
 	/**

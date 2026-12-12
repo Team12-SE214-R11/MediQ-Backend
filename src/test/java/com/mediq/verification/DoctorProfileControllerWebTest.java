@@ -19,6 +19,9 @@ import java.util.UUID;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.AuthorSummary;
+import com.mediq.common.api.CursorPaginationResponse;
+import com.mediq.common.api.CursorQuery;
+import com.mediq.content.ArticleService;
 import com.mediq.security.AccountRevocationLookup;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.RefreshCookieFactory;
@@ -50,6 +53,9 @@ class DoctorProfileControllerWebTest {
 
 	@MockitoBean
 	private DoctorProfileService doctorProfileService;
+
+	@MockitoBean
+	private ArticleService articleService;
 
 	@MockitoBean
 	private TokenRevocationStore tokenRevocationStore;
@@ -193,6 +199,32 @@ class DoctorProfileControllerWebTest {
 			.andExpect(status().isForbidden())
 			.andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
 		verifyNoInteractions(doctorProfileService);
+	}
+
+	@Test
+	void everyKindOfMemberListsADoctorsArticlesAfterTheProfileCheck() throws Exception {
+		UUID tag = UUID.randomUUID();
+		when(articleService.listByAuthor(any(), eq(DOCTOR), eq(tag), any(CursorQuery.class)))
+			.thenReturn(new CursorPaginationResponse<>(java.util.List.of(), 20, null, false, null));
+
+		for (Role role : new Role[] { Role.NORMAL_USER, Role.VERIFIED_DOCTOR, Role.ADMIN }) {
+			mvc.perform(get("/api/v1/doctors/" + DOCTOR + "/articles").param("tagId", tag.toString()).with(as(ME, role)))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Cache-Control", "no-store"));
+			verify(doctorProfileService).requireViewable(ME, role, DOCTOR);
+		}
+	}
+
+	@Test
+	void aProfileThatCannotBeSeenGives404AndNoArticles() throws Exception {
+		org.mockito.Mockito.doThrow(AppException.notFound())
+			.when(doctorProfileService)
+			.requireViewable(any(), any(), eq(DOCTOR));
+
+		mvc.perform(get("/api/v1/doctors/" + DOCTOR + "/articles").with(as(ME, Role.NORMAL_USER)))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_FOUND"));
+		verifyNoInteractions(articleService);
 	}
 
 }

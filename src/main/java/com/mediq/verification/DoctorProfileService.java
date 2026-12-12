@@ -38,4 +38,11 @@ public interface DoctorProfileService {
 	 */
 	DoctorProfileView getProfile(UUID viewerId, Role viewerRole, UUID userId);
 
+	/**
+	 * The same visibility rule as {@link #getProfile}, without building the view (for the doctor's article list).
+	 *
+	 * @throws com.mediq.common.api.AppException 404 {@code NOT_FOUND} under the same conditions as {@link #getProfile}
+	 */
+	void requireViewable(UUID viewerId, Role viewerRole, UUID userId);
+
 }
