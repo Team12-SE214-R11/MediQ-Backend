@@ -21,6 +21,9 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 
 	Optional<Article> findByIdAndDeletedAtIsNull(UUID id);
 
+	/** Articles of one author that are not deleted (API-DV-11 {@code activeArticleCount}). */
+	long countByAuthorIdAndDeletedAtIsNull(UUID authorId);
+
 	/** Author of an active {@code Article}; empty when it does not exist or is soft-deleted (used by the ownership checker). */
 	@Query("select q.authorId from Article q where q.id = :id and q.deletedAt is null")
 	Optional<UUID> findActiveAuthorId(@Param("id") UUID id);

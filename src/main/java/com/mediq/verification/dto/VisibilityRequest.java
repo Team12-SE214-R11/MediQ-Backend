@@ -4,8 +4,8 @@ import jakarta.validation.constraints.NotNull;
 
 /**
  * Body of {@code PUT /doctors/me/visibility}: {@code hidden = true} takes the profile off public pages (BR-32).
- * {@code consentAccepted} is the optional re-consent flag of the contract; it is accepted but not acted on yet (see
- * {@code DoctorProfileService}).
+ * {@code consentAccepted} is the re-consent flag: showing the profile again after the consent version changed needs
+ * it to be true (DV-DEC-01); {@code hidden = true} never does.
  */
 public record VisibilityRequest(@NotNull Boolean hidden, Boolean consentAccepted) {
 }

@@ -79,6 +79,10 @@ public class DoctorProfile {
 		return accountId;
 	}
 
+	public String getLicenseNumber() {
+		return licenseNumber;
+	}
+
 	public String getSpecialty() {
 		return specialty;
 	}
