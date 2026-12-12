@@ -135,6 +135,44 @@ class RefreshSessionServiceTest {
 	}
 
 	@Test
+	void refreshOfASuspendedAccountSaysSuspendedAndAnyOtherIneligibleAccountDoesNot() {
+		UUID accountId = UUID.randomUUID();
+		UUID familyId = UUID.randomUUID();
+		String raw = "refresh-of-suspended";
+		String hash = TokenHashUtils.sha256Hex(raw);
+		RefreshToken stored = RefreshToken.issue(accountId, familyId, hash, NOW.minusSeconds(60),
+				NOW.plus(Duration.ofDays(7)), null, null);
+		when(jwtTokenProvider.parseRefreshToken(raw)).thenReturn(new RefreshTokenClaims(accountId, familyId,
+				UUID.randomUUID().toString(), NOW.minusSeconds(60), NOW.plus(Duration.ofDays(7))));
+		when(refreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(stored));
+		Instant until = Instant.parse("2027-01-01T00:00:00Z");
+		when(userAccountService.findCredentialsById(accountId)).thenReturn(Optional.of(account(accountId,
+				AccountStatus.SUSPENDED, until)), Optional.of(account(accountId, AccountStatus.SUSPENDED, null)),
+				Optional.of(account(accountId, AccountStatus.DELETED, null)));
+
+		assertThatThrownBy(() -> service.rotateSession(raw, ClientMetadata.empty())).isInstanceOfSatisfying(
+				AppException.class, ex -> {
+					assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.TOKEN_REVOKED);
+					assertThat(ex.getDetails()).containsEntry("reason", "ACCOUNT_SUSPENDED")
+						.containsEntry("suspendedUntil", until);
+				});
+		assertThatThrownBy(() -> service.rotateSession(raw, ClientMetadata.empty())).isInstanceOfSatisfying(
+				AppException.class, ex -> assertThat(ex.getDetails()).containsEntry("reason", "ACCOUNT_SUSPENDED")
+					.containsEntry("suspendedUntil", null));
+		assertThatThrownBy(() -> service.rotateSession(raw, ClientMetadata.empty())).isInstanceOfSatisfying(
+				AppException.class, ex -> {
+					assertThat(ex.getErrorCode()).isEqualTo(CommonErrorCode.TOKEN_REVOKED);
+					assertThat(ex.getDetails()).isNull();
+				});
+		verify(refreshFamilyRevoker, org.mockito.Mockito.times(3)).revokeFamily(familyId, NOW);
+	}
+
+	private static AccountCredentialView account(UUID id, AccountStatus status, Instant suspendedUntil) {
+		return new AccountCredentialView(id, "u@example.test", "user1", "User", Role.NORMAL_USER, status, true, false,
+				null, "hash", (short) 0, null, suspendedUntil, null);
+	}
+
+	@Test
 	void logoutSessionRejectsCrossAccountRefreshTokenWithoutRevokingAnyToken() {
 		UUID accessAccountId = UUID.randomUUID();
 		UUID otherAccountId = UUID.randomUUID();

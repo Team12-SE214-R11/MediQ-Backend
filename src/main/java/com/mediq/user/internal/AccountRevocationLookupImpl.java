@@ -31,4 +31,13 @@ public class AccountRevocationLookupImpl implements AccountRevocationLookup {
 					account.getTokenValidAfter()));
 	}
 
+	/** Reads the live suspension; only a {@code SUSPENDED} account has one. */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<Suspension> findSuspension(UUID accountId) {
+		return accountRepository.findById(accountId)
+			.filter(account -> account.getStatus() == AccountStatus.SUSPENDED)
+			.map(account -> new Suspension(account.getSuspendedUntil()));
+	}
+
 }

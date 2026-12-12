@@ -58,7 +58,7 @@ See `agent-docs/code_conventions.md` section 3 (REST API Design). This file cove
 | UNAUTHENTICATED | 401 | No credentials were sent |
 | TOKEN_INVALID | 401 | Access token is malformed or its signature is wrong |
 | TOKEN_EXPIRED | 401 | Access token expired (client should call refresh once) |
-| TOKEN_REVOKED | 401 | Token revoked by logout, suspension, password change or deletion (checked against the Redis blacklist) |
+| TOKEN_REVOKED | 401 | Token revoked by logout, suspension, password change or deletion (checked against the Redis blacklist). When the cause is a suspension (on a Bearer request and on refresh), `details` is `{ reason: "ACCOUNT_SUSPENDED", suspendedUntil }` (`suspendedUntil` null = indefinite); for every other cause `details` is null |
 | ROLE_NOT_ALLOWED | 403 | The caller's role may not call this endpoint (REQ-AUTH-009) |
 | NOT_OWNER | 403 | The caller does not own the resource (REQ-AUTH-010) |
 | FORBIDDEN | 403 | `Origin` / `Referer` check failed on a cookie endpoint (logout, refresh), or an Admin calls change password (REQ-AUTH-012) |

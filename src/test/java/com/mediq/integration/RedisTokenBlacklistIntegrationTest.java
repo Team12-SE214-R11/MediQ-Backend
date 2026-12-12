@@ -140,9 +140,12 @@ class RedisTokenBlacklistIntegrationTest {
 		redisTemplate.delete(key);
 		assertThat(redisTemplate.hasKey(key)).isFalse();
 
+		// The session ends with the reason, read from the database; the end is the one the suspension was given.
 		mvc.perform(get("/api/v1/integration-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isUnauthorized())
-			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"))
+			.andExpect(jsonPath("$.details.reason").value("ACCOUNT_SUSPENDED"))
+			.andExpect(jsonPath("$.details.suspendedUntil").isNotEmpty());
 
 		// Cache miss reads DB and repopulates mediq:token_valid_after:{id} in Redis.
 		assertThat(redisTemplate.opsForValue().get(key)).startsWith("INACTIVE");
@@ -159,7 +162,8 @@ class RedisTokenBlacklistIntegrationTest {
 		mvc.perform(get("/api/v1/integration-probe")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + deletedToken.token()))
 			.andExpect(status().isUnauthorized())
-			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"))
+			.andExpect(jsonPath("$.details").value(org.hamcrest.Matchers.nullValue()));
 
 		UUID unknownUserId = UUID.randomUUID();
 		JwtTokenProvider.IssuedAccessToken unknownToken = jwtTokenProvider.issueAccessToken(unknownUserId,
