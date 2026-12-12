@@ -74,7 +74,10 @@ class RefreshSessionService {
 		AccountCredentialView account = userAccountService.findCredentialsById(stored.getAccountId()).orElse(null);
 		if (isAccountIneligible(account, claims.issuedAt())) {
 			refreshFamilyRevoker.revokeFamily(stored.getFamilyId(), now);
-			throw new AppException(CommonErrorCode.TOKEN_REVOKED);
+			// A suspended account tells the client why the session ended; anything else stays a plain TOKEN_REVOKED.
+			throw account != null && account.status() == AccountStatus.SUSPENDED
+					? AppException.tokenRevokedBySuspension(account.suspendedUntil())
+					: new AppException(CommonErrorCode.TOKEN_REVOKED);
 		}
 
 		if (refreshTokenRepository.markRevokedIfActive(stored.getId(), now) != 1) {
