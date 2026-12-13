@@ -2,6 +2,7 @@ package com.mediq.social;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +24,16 @@ public interface CommentModerationService {
 	 * deletion of descendant replies and attached images. Throws 404 {@code NOT_FOUND} if absent or already deleted.
 	 */
 	Instant removeCommentByAdmin(UUID commentId);
+
+	/** Lists child comments cascaded by a root deletion at {@code deletedAt}. */
+	List<CascadedCommentView> findCascadedByRootRemoval(CommentRootType rootType, UUID rootId, Instant deletedAt);
+
+	/** Lists descendant replies cascaded by a parent comment deletion at {@code deletedAt}. */
+	List<CascadedCommentView> findCascadedByParentRemoval(CommentRootType rootType, UUID rootId, Instant deletedAt);
+
+	/** Minimal projection of a cascaded comment for closing open moderation reports. */
+	record CascadedCommentView(UUID id, UUID authorId) {
+	}
 
 	/** Root content type of a comment without exposing {@code social} entities. */
 	enum CommentRootType {

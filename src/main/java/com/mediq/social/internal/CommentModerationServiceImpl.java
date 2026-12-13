@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -64,6 +65,31 @@ public class CommentModerationServiceImpl implements CommentModerationService {
 		comment.softDelete(Comment.DeleteReason.ADMIN_REMOVED, now);
 		commentRepository.saveAndFlush(comment);
 		return comment.getDeletedAt();
+	}
+
+	/** Lists child comments soft-deleted by {@code CASCADE_FROM_ROOT} at {@code deletedAt}. */
+	@Override
+	@Transactional(readOnly = true)
+	public List<CascadedCommentView> findCascadedByRootRemoval(CommentRootType rootType, UUID rootId,
+			Instant deletedAt) {
+		return findCascaded(rootType, rootId, deletedAt, Comment.DeleteReason.CASCADE_FROM_ROOT);
+	}
+
+	/** Lists descendant replies soft-deleted by {@code CASCADE_FROM_PARENT} at {@code deletedAt}. */
+	@Override
+	@Transactional(readOnly = true)
+	public List<CascadedCommentView> findCascadedByParentRemoval(CommentRootType rootType, UUID rootId,
+			Instant deletedAt) {
+		return findCascaded(rootType, rootId, deletedAt, Comment.DeleteReason.CASCADE_FROM_PARENT);
+	}
+
+	private List<CascadedCommentView> findCascaded(CommentRootType rootType, UUID rootId, Instant deletedAt,
+			Comment.DeleteReason reason) {
+		return commentRepository
+			.findCascadedComments(Comment.RootType.valueOf(rootType.name()), rootId, deletedAt, reason)
+			.stream()
+			.map(row -> new CascadedCommentView(row.getId(), row.getAuthorId()))
+			.toList();
 	}
 
 	private static CommentView toView(Comment comment) {

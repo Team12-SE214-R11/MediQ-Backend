@@ -72,6 +72,36 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
 	int resolveOpenAgainstContent(@Param("targetType") Report.TargetType targetType,
 			@Param("targetId") UUID targetId, @Param("note") String note, @Param("now") Instant now);
 
+	/** Locks open reports targeting any of {@code targetIds} for a given {@code targetType}, oldest first. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("""
+			select r from Report r
+			where r.targetType = :targetType
+			  and r.targetId in :targetIds
+			  and r.status in (com.mediq.moderation.entity.Report.Status.PENDING,
+			                   com.mediq.moderation.entity.Report.Status.REVIEWING)
+			order by r.createdAt, r.id
+			""")
+	List<Report> lockOpenAgainstContents(@Param("targetType") Report.TargetType targetType,
+			@Param("targetIds") Collection<UUID> targetIds);
+
+	/** Closes open reports targeting any of {@code targetIds} as handled by {@code adminId} during content removal. */
+	@Modifying(flushAutomatically = true)
+	@Query("""
+			update Report r
+			set r.status = com.mediq.moderation.entity.Report.Status.RESOLVED,
+			    r.handledBy = :adminId,
+			    r.resolutionNote = :note,
+			    r.reviewedAt = :now
+			where r.targetType = :targetType
+			  and r.targetId in :targetIds
+			  and r.status in (com.mediq.moderation.entity.Report.Status.PENDING,
+			                   com.mediq.moderation.entity.Report.Status.REVIEWING)
+			""")
+	int resolveOpenAgainstContentsByAdmin(@Param("targetType") Report.TargetType targetType,
+			@Param("targetIds") Collection<UUID> targetIds, @Param("adminId") UUID adminId,
+			@Param("note") String note, @Param("now") Instant now);
+
 	/** Checks whether the reporter already has an open report against the same target (API-ADM-01). */
 	boolean existsByReporterIdAndTargetTypeAndTargetIdAndStatusIn(UUID reporterId, Report.TargetType targetType,
 			UUID targetId, Collection<Report.Status> statuses);

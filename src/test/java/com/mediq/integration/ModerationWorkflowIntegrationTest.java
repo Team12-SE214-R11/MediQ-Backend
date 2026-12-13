@@ -17,6 +17,8 @@ import com.mediq.content.entity.ContentStatus;
 import com.mediq.content.entity.DeleteReason;
 import com.mediq.content.entity.Image;
 import com.mediq.content.entity.Question;
+import com.mediq.moderation.ReportRepository;
+import com.mediq.moderation.entity.Report;
 import com.mediq.security.JwtTokenProvider;
 import com.mediq.security.Role;
 import com.mediq.social.CommentRepository;
@@ -58,6 +60,9 @@ class ModerationWorkflowIntegrationTest {
 	private ImageRepository imageRepository;
 
 	@Autowired
+	private ReportRepository reportRepository;
+
+	@Autowired
 	private JwtTokenProvider jwtTokenProvider;
 
 	@Autowired
@@ -78,6 +83,9 @@ class ModerationWorkflowIntegrationTest {
 			jdbcTemplate.update("DELETE FROM reports WHERE id = ?", reportId);
 		}
 		createdReportIds.clear();
+		for (UUID questionId : createdQuestionIds) {
+			jdbcTemplate.update("DELETE FROM notifications WHERE related_id = ?", questionId);
+		}
 		if (!createdImageIds.isEmpty()) {
 			jdbcTemplate.execute("ALTER TABLE images DISABLE TRIGGER trg_images_lifecycle");
 			try {
@@ -228,6 +236,7 @@ class ModerationWorkflowIntegrationTest {
 		Account admin = accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).orElseThrow();
 		Account author = createMember("c_auth_" + suffix());
 		Account commenter = createMember("c_user_" + suffix());
+		Account reporter = createMember("c_rep_" + suffix());
 
 		Question question = questionRepository.saveAndFlush(
 				new Question(author.getId(), "Cascade question " + suffix(), "Body to remove."));
@@ -237,6 +246,25 @@ class ModerationWorkflowIntegrationTest {
 				Comment.onQuestion(commenter.getId(), question.getId(), null, "Root comment"));
 		Comment childReply = commentRepository.saveAndFlush(
 				Comment.onQuestion(author.getId(), question.getId(), rootComment.getId(), "Child reply"));
+
+		String reporterToken = jwtTokenProvider.issueAccessToken(reporter.getId(), Role.NORMAL_USER, "ACTIVE").token();
+		UUID questionReportId = UUID.fromString(readJson(mvc.perform(post("/api/v1/reports")
+			.header("Authorization", "Bearer " + reporterToken)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"targetType\":\"QUESTION\",\"targetId\":\"" + question.getId()
+					+ "\",\"reason\":\"Reported question in cascade test\"}"))
+			.andExpect(status().isCreated())
+			.andReturn()).get("id").asText());
+		createdReportIds.add(questionReportId);
+
+		UUID commentReportId = UUID.fromString(readJson(mvc.perform(post("/api/v1/reports")
+			.header("Authorization", "Bearer " + reporterToken)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"targetType\":\"COMMENT\",\"targetId\":\"" + rootComment.getId()
+					+ "\",\"reason\":\"Reported comment in cascade test\"}"))
+			.andExpect(status().isCreated())
+			.andReturn()).get("id").asText());
+		createdReportIds.add(commentReportId);
 
 		Image image = new Image(author.getId(), "questions/" + UUID.randomUUID() + "/original.jpg",
 				"questions/" + UUID.randomUUID() + "/display.jpg", "questions/" + UUID.randomUUID() + "/thumb.jpg",
@@ -276,6 +304,31 @@ class ModerationWorkflowIntegrationTest {
 
 		Image softDeletedImage = imageRepository.findById(image.getId()).orElseThrow();
 		assertThat(softDeletedImage.getStatus()).isEqualTo(Image.Status.SOFT_DELETED);
+
+		Report closedQuestionReport = reportRepository.findById(questionReportId).orElseThrow();
+		assertThat(closedQuestionReport.getStatus()).isEqualTo(Report.Status.RESOLVED);
+		assertThat(closedQuestionReport.getHandledBy()).isEqualTo(admin.getId());
+
+		Report closedCommentReport = reportRepository.findById(commentReportId).orElseThrow();
+		assertThat(closedCommentReport.getStatus()).isEqualTo(Report.Status.RESOLVED);
+		assertThat(closedCommentReport.getHandledBy()).isEqualTo(admin.getId());
+		assertThat(closedCommentReport.getResolutionNote()).contains("quản trị viên gỡ bỏ");
+
+		Integer resolvedAudits = jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM audit_logs WHERE action = 'REPORT_RESOLVED' AND target_id IN (?, ?)",
+				Integer.class, questionReportId, commentReportId);
+		assertThat(resolvedAudits).isEqualTo(2);
+
+		Integer questionNotifications = jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM notifications WHERE related_id = ? AND type IN ('REPORT_RESOLVED', 'REPORT_AGAINST_YOU_RESOLVED')",
+				Integer.class, question.getId());
+		assertThat(questionNotifications).isEqualTo(2);
+
+		Integer commentNotifications = jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM notifications WHERE related_id = ? AND type IN ('REPORT_RESOLVED', 'REPORT_AGAINST_YOU_RESOLVED')",
+				Integer.class, rootComment.getId());
+		assertThat(commentNotifications).isEqualTo(2);
+		jdbcTemplate.update("DELETE FROM notifications WHERE related_id = ?", rootComment.getId());
 	}
 
 	private Account createMember(String username) {
