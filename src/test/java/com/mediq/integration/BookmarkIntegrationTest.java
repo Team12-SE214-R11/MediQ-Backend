@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 
 import com.mediq.content.ContentRootService.RootType;
@@ -117,7 +118,7 @@ class BookmarkIntegrationTest {
 	@Test
 	void requiresMemberAccessAndRejectsInvalidBookmarkInput() throws Exception {
 		UUID member = createAccount(Role.NORMAL_USER);
-		UUID admin = createAccount(Role.ADMIN);
+		UUID admin = findOrCreateAdmin();
 		String memberToken = bearer(member, Role.NORMAL_USER);
 		String adminToken = bearer(admin, Role.ADMIN);
 		UUID targetId = UUID.randomUUID();
@@ -167,6 +168,12 @@ class BookmarkIntegrationTest {
 
 	private String bearer(UUID account, Role role) {
 		return "Bearer " + tokens.issueAccessToken(account, role, "ACTIVE").token();
+	}
+
+	private UUID findOrCreateAdmin() {
+		List<UUID> existing = sql.queryForList(
+				"select id from accounts where role = 'ADMIN' and deleted_at is null limit 1", UUID.class);
+		return existing.isEmpty() ? createAccount(Role.ADMIN) : existing.getFirst();
 	}
 
 	private UUID createAccount(Role role) {

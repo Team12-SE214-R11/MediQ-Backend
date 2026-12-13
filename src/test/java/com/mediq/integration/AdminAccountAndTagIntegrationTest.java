@@ -97,12 +97,26 @@ class AdminAccountAndTagIntegrationTest {
 		String adminToken = jwtTokenProvider.issueAccessToken(admin.getId(), Role.ADMIN, "ACTIVE").token();
 		String targetToken = jwtTokenProvider.issueAccessToken(target.getId(), Role.NORMAL_USER, "ACTIVE").token();
 
-		// 1. Admin lists accounts: includes ADMIN, excludes DELETED
-		mvc.perform(get("/api/v1/admin/accounts").header("Authorization", "Bearer " + adminToken))
+		// 1. Admin lists accounts: includes ADMIN (across pages if DB has seed/leftover rows), excludes DELETED
+		MvcResult page1Result = mvc.perform(get("/api/v1/admin/accounts").header("Authorization", "Bearer " + adminToken))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.items[?(@.id=='" + admin.getId() + "')]").exists())
 			.andExpect(jsonPath("$.items[?(@.id=='" + target.getId() + "')]").exists())
-			.andExpect(jsonPath("$.items[?(@.id=='" + deleted.getId() + "')]").doesNotExist());
+			.andExpect(jsonPath("$.items[?(@.id=='" + deleted.getId() + "')]").doesNotExist())
+			.andReturn();
+		JsonNode page1Json = jsonMapper.readTree(page1Result.getResponse().getContentAsString());
+		boolean adminListed = containsAccountId(page1Json, admin.getId());
+		int totalPages = page1Json.path("totalPages").asInt(1);
+		for (int page = 2; !adminListed && page <= totalPages; page++) {
+			MvcResult nextResult = mvc.perform(get("/api/v1/admin/accounts")
+				.param("page", String.valueOf(page))
+				.header("Authorization", "Bearer " + adminToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items[?(@.id=='" + deleted.getId() + "')]").doesNotExist())
+				.andReturn();
+			adminListed = containsAccountId(jsonMapper.readTree(nextResult.getResponse().getContentAsString()),
+					admin.getId());
+		}
+		assertThat(adminListed).isTrue();
 
 		// 2. Deleted account detail returns 404 NOT_FOUND
 		mvc.perform(get("/api/v1/admin/accounts/{id}", deleted.getId()).header("Authorization", "Bearer " + adminToken))
@@ -245,6 +259,16 @@ class AdminAccountAndTagIntegrationTest {
 
 	private JsonNode readJson(MvcResult result) throws Exception {
 		return jsonMapper.readTree(result.getResponse().getContentAsString());
+	}
+
+	private static boolean containsAccountId(JsonNode body, UUID accountId) {
+		String expected = accountId.toString();
+		for (JsonNode item : body.path("items")) {
+			if (expected.equals(item.path("id").asText())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static String suffix() {

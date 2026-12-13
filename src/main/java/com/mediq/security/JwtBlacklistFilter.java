@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
 import com.mediq.common.api.ErrorResponseWriter;
 import jakarta.servlet.FilterChain;
@@ -85,7 +86,16 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 		}
 
 		try {
-			if (tokenRevocationStore.isAccessTokenBlacklisted(jti) || isAccountRevoked(accountId, issuedAt)) {
+			if (tokenRevocationStore.isAccessTokenBlacklisted(jti)) {
+				reject(response, CommonErrorCode.TOKEN_REVOKED);
+				return;
+			}
+			AccountRevocationLookup.AccountAuthState authState = authState(accountId);
+			if (!authState.active()) {
+				rejectInactive(response, accountId);
+				return;
+			}
+			if (authState.tokenValidAfter() != null && !issuedAt.isAfter(authState.tokenValidAfter())) {
 				reject(response, CommonErrorCode.TOKEN_REVOKED);
 				return;
 			}
@@ -99,13 +109,23 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 		filterChain.doFilter(request, response);
 	}
 
-	private boolean isAccountRevoked(UUID accountId, Instant issuedAt) {
-		AccountRevocationLookup.AccountAuthState authState = tokenRevocationStore.findCachedAuthState(accountId)
-			.orElseGet(() -> loadAndCacheAuthState(accountId));
-		if (!authState.active()) {
-			return true;
+	private AccountRevocationLookup.AccountAuthState authState(UUID accountId) {
+		return tokenRevocationStore.findCachedAuthState(accountId).orElseGet(() -> loadAndCacheAuthState(accountId));
+	}
+
+	/**
+	 * A session of an account that is no longer active ends with {@code TOKEN_REVOKED}. A suspension adds
+	 * {@code details.reason} and {@code details.suspendedUntil}, so the client can tell it from a logout or a
+	 * deletion. The cache only knows "inactive", so the suspension is read from the database, on this path only.
+	 */
+	private void rejectInactive(HttpServletResponse response, UUID accountId) throws IOException {
+		Optional<AccountRevocationLookup.Suspension> suspension = accountRevocationLookup.findSuspension(accountId);
+		if (suspension.isEmpty()) {
+			reject(response, CommonErrorCode.TOKEN_REVOKED);
+			return;
 		}
-		return authState.tokenValidAfter() != null && !issuedAt.isAfter(authState.tokenValidAfter());
+		SecurityContextHolder.clearContext();
+		errorResponseWriter.write(response, AppException.tokenRevokedBySuspension(suspension.get().until()));
 	}
 
 	private AccountRevocationLookup.AccountAuthState loadAndCacheAuthState(UUID accountId) {

@@ -29,7 +29,9 @@ public interface TagRepository extends JpaRepository<Tag, UUID> {
 
 	/**
 	 * Active tags for {@code GET /search}: the name contains {@code likeText} (LIKE wildcards escaped by {@code !}),
-	 * ignoring case and diacritics, or resembles {@code q} through the trigram index (a typo). Best match first.
+	 * ignoring case and diacritics, or resembles {@code q} (a typo). Resemblance needs a trigram similarity of 0.4: the
+	 * default threshold of 0.3 also matched unrelated names ("dai thao duong" found "Dinh dưỡng" at 0.33), while
+	 * real typos score 0.5 and above. Best match first.
 	 */
 	@Query(value = """
 			select t.id as id,
@@ -39,7 +41,7 @@ public interface TagRepository extends JpaRepository<Tag, UUID> {
 			from tags t
 			where t.deleted_at is null
 			  and (fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
-			       or fn_unaccent_immutable(lower(t.name)) % fn_unaccent_immutable(lower(:q)))
+			       or similarity(fn_unaccent_immutable(lower(t.name)), fn_unaccent_immutable(lower(:q))) >= 0.4)
 			order by relevance desc, t.name asc, t.id asc
 			""",
 			countQuery = """
@@ -47,7 +49,7 @@ public interface TagRepository extends JpaRepository<Tag, UUID> {
 			from tags t
 			where t.deleted_at is null
 			  and (fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
-			       or fn_unaccent_immutable(lower(t.name)) % fn_unaccent_immutable(lower(:q)))
+			       or similarity(fn_unaccent_immutable(lower(t.name)), fn_unaccent_immutable(lower(:q))) >= 0.4)
 			""",
 			nativeQuery = true)
 	Page<SearchRow> searchRanked(@Param("q") String q, @Param("likeText") String likeText, Pageable pageable);

@@ -1,6 +1,7 @@
 package com.mediq.security;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -113,7 +114,8 @@ class JwtBlacklistFilterWebTest {
 
 		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isUnauthorized())
-			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"))
+			.andExpect(jsonPath("$.details").value(nullValue()));
 
 		verifyNoInteractions(accountRevocationLookup);
 	}
@@ -129,6 +131,54 @@ class JwtBlacklistFilterWebTest {
 		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+	}
+
+	@Test
+	void aSuspendedAccountEndsTheSessionWithTheSuspensionReasonAndEnd() throws Exception {
+		UUID userId = UUID.randomUUID();
+		JwtTokenProvider.IssuedAccessToken issued = jwtTokenProvider.issueAccessToken(userId, Role.NORMAL_USER,
+				"ACTIVE");
+		when(accountRevocationLookup.findAuthState(userId))
+			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(false, issued.issuedAt())));
+		when(accountRevocationLookup.findSuspension(userId)).thenReturn(Optional
+			.of(new AccountRevocationLookup.Suspension(Instant.parse("2027-01-01T00:00:00Z"))));
+
+		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"))
+			.andExpect(jsonPath("$.details.reason").value("ACCOUNT_SUSPENDED"))
+			.andExpect(jsonPath("$.details.suspendedUntil").value("2027-01-01T00:00:00Z"));
+	}
+
+	@Test
+	void anIndefiniteSuspensionHasANullEnd() throws Exception {
+		UUID userId = UUID.randomUUID();
+		JwtTokenProvider.IssuedAccessToken issued = jwtTokenProvider.issueAccessToken(userId, Role.NORMAL_USER,
+				"ACTIVE");
+		when(tokenRevocationStore.findCachedAuthState(userId))
+			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(false, issued.issuedAt())));
+		when(accountRevocationLookup.findSuspension(userId))
+			.thenReturn(Optional.of(new AccountRevocationLookup.Suspension(null)));
+
+		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.details.reason").value("ACCOUNT_SUSPENDED"))
+			.andExpect(jsonPath("$.details.suspendedUntil").value(nullValue()));
+	}
+
+	@Test
+	void anAccountThatIsInactiveForAnotherReasonGivesNoReason() throws Exception {
+		UUID userId = UUID.randomUUID();
+		JwtTokenProvider.IssuedAccessToken issued = jwtTokenProvider.issueAccessToken(userId, Role.NORMAL_USER,
+				"ACTIVE");
+		when(accountRevocationLookup.findAuthState(userId))
+			.thenReturn(Optional.of(new AccountRevocationLookup.AccountAuthState(false, issued.issuedAt())));
+		when(accountRevocationLookup.findSuspension(userId)).thenReturn(Optional.empty());
+
+		mvc.perform(get("/api/v1/probe/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"))
+			.andExpect(jsonPath("$.details").value(nullValue()));
 	}
 
 	@Test

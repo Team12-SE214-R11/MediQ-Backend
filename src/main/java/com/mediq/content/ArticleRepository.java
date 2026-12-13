@@ -22,6 +22,9 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 
 	Optional<Article> findByIdAndDeletedAtIsNull(UUID id);
 
+	/** Articles of one author that are not deleted (API-DV-11 {@code activeArticleCount}). */
+	long countByAuthorIdAndDeletedAtIsNull(UUID authorId);
+
 	/** Author of an active {@code Article}; empty when it does not exist or is soft-deleted (used by the ownership checker). */
 	@Query("select q.authorId from Article q where q.id = :id and q.deletedAt is null")
 	Optional<UUID> findActiveAuthorId(@Param("id") UUID id);
@@ -63,6 +66,40 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 			""")
 	List<Article> findFeedByTagAfter(@Param("tagId") UUID tagId, @Param("createdAt") Instant createdAt,
 			@Param("id") UUID id, Limit limit);
+
+	@Query("""
+			select q from Article q
+			where q.deletedAt is null and q.authorId = :authorId
+			order by q.createdAt desc, q.id desc
+			""")
+	List<Article> findFeedByAuthor(@Param("authorId") UUID authorId, Limit limit);
+
+	@Query("""
+			select q from Article q
+			where q.deletedAt is null and q.authorId = :authorId
+			  and (q.createdAt, q.id) < (:createdAt, :id)
+			order by q.createdAt desc, q.id desc
+			""")
+	List<Article> findFeedByAuthorAfter(@Param("authorId") UUID authorId, @Param("createdAt") Instant createdAt,
+			@Param("id") UUID id, Limit limit);
+
+	@Query("""
+			select q from Article q
+			where q.deletedAt is null and q.authorId = :authorId
+			  and exists (select 1 from ArticleTag qt where qt.id.articleId = q.id and qt.id.tagId = :tagId)
+			order by q.createdAt desc, q.id desc
+			""")
+	List<Article> findFeedByAuthorAndTag(@Param("authorId") UUID authorId, @Param("tagId") UUID tagId, Limit limit);
+
+	@Query("""
+			select q from Article q
+			where q.deletedAt is null and q.authorId = :authorId
+			  and exists (select 1 from ArticleTag qt where qt.id.articleId = q.id and qt.id.tagId = :tagId)
+			  and (q.createdAt, q.id) < (:createdAt, :id)
+			order by q.createdAt desc, q.id desc
+			""")
+	List<Article> findFeedByAuthorAndTagAfter(@Param("authorId") UUID authorId, @Param("tagId") UUID tagId,
+			@Param("createdAt") Instant createdAt, @Param("id") UUID id, Limit limit);
 
 	/**
 	 * Writes the text columns even when the values did not change, so the {@code updated_at} trigger fires for every

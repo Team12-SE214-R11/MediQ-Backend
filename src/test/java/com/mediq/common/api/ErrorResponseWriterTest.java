@@ -30,6 +30,21 @@ class ErrorResponseWriterTest {
 	}
 
 	@Test
+	void aSuspensionCarriesItsReasonAndEndInDetails() throws Exception {
+		MockHttpServletResponse dated = new MockHttpServletResponse();
+		MockHttpServletResponse indefinite = new MockHttpServletResponse();
+
+		writer.write(dated, AppException.tokenRevokedBySuspension(java.time.Instant.parse("2027-01-01T00:00:00Z")));
+		writer.write(indefinite, AppException.tokenRevokedBySuspension(null));
+
+		assertThat(dated.getStatus()).isEqualTo(401);
+		assertThat(dated.getContentAsString(StandardCharsets.UTF_8)).contains("\"code\":\"TOKEN_REVOKED\"",
+				"\"details\":{\"reason\":\"ACCOUNT_SUSPENDED\",\"suspendedUntil\":\"2027-01-01T00:00:00Z\"}");
+		assertThat(indefinite.getContentAsString(StandardCharsets.UTF_8))
+			.contains("\"details\":{\"reason\":\"ACCOUNT_SUSPENDED\",\"suspendedUntil\":null}");
+	}
+
+	@Test
 	void validationErrorNeedsAtLeastOneField() {
 		assertThatIllegalArgumentException().isThrownBy(() -> AppException.validation(List.of()));
 	}

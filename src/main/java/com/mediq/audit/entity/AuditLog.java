@@ -58,11 +58,18 @@ public class AuditLog {
 
 	/** Creates an immutable audit log entry with empty metadata and current UTC timestamp. */
 	public AuditLog(UUID actorId, String action, String targetType, UUID targetId) {
+		this(actorId, action, targetType, targetId, Map.of());
+	}
+
+	/**
+	 * @param metadata context of the action; internal ids, versions and timestamps only, never personal data (BR-23)
+	 */
+	public AuditLog(UUID actorId, String action, String targetType, UUID targetId, Map<String, Object> metadata) {
 		this.actorId = actorId;
 		this.action = action;
 		this.targetType = targetType;
 		this.targetId = targetId;
-		this.metadata = new LinkedHashMap<>();
+		this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
 		this.createdAt = Instant.now();
 	}
 

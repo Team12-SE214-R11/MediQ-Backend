@@ -15,7 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Doctor search for {@code GET /search}, over tables that {@code verification} and {@code user} own. The number of
- * verified doctors is small (MVP), so the name and specialty comparisons run without a trigram index.
+ * verified doctors is small (MVP), so the name comparisons run without a trigram index. Only the username and the
+ * display name are searched (API-SOC-22); the specialty is returned, not searched.
  */
 @Component
 class DoctorSearchReadModel implements DoctorSearchLookup {
@@ -28,18 +29,12 @@ class DoctorSearchReadModel implements DoctorSearchLookup {
 			where p.hidden = false and a.role = 'VERIFIED_DOCTOR' and a.status = 'ACTIVE' and a.deleted_at is null
 			  and (fn_unaccent_immutable(lower(a.display_name)) %1$s
 			       or fn_unaccent_immutable(lower(a.username)) %1$s
-			       or fn_unaccent_immutable(lower(p.specialty)) %1$s
-			       or fn_unaccent_immutable(lower(p.professional_title)) %1$s
-			       or fn_unaccent_immutable(lower(p.workplace)) %1$s
-			       or fn_unaccent_immutable(lower(:q)) <%% fn_unaccent_immutable(lower(a.display_name))
-			       or fn_unaccent_immutable(lower(:q)) <%% fn_unaccent_immutable(lower(p.specialty)))
+			       or fn_unaccent_immutable(lower(:q)) <%% fn_unaccent_immutable(lower(a.display_name)))
 			""".formatted(LIKE);
 
 	private static final String SELECT = """
 			select p.account_id, p.specialty, p.professional_title, p.workplace, p.created_at,
-			       cast(0.2 * greatest(
-			                word_similarity(fn_unaccent_immutable(lower(:q)), fn_unaccent_immutable(lower(a.display_name))),
-			                word_similarity(fn_unaccent_immutable(lower(:q)), fn_unaccent_immutable(lower(p.specialty))))
+			       cast(0.2 * word_similarity(fn_unaccent_immutable(lower(:q)), fn_unaccent_immutable(lower(a.display_name)))
 			            + case when fn_unaccent_immutable(lower(a.display_name)) %s then 0.1 else 0.05 end
 			            as double precision) as relevance
 			""".formatted(LIKE);

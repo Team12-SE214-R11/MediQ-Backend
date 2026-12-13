@@ -1,5 +1,6 @@
 package com.mediq.common.api;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +41,20 @@ public class AppException extends RuntimeException {
 	/** Error carrying extra machine-readable data in {@code details}. */
 	public static AppException withDetails(ErrorCode errorCode, Map<String, ?> details) {
 		return new AppException(errorCode, errorCode.defaultMessage(), details, null);
+	}
+
+	/** {@code details.reason} of a {@code TOKEN_REVOKED} that is caused by a suspension of the account. */
+	public static final String REASON_ACCOUNT_SUSPENDED = "ACCOUNT_SUSPENDED";
+
+	/**
+	 * 401 TOKEN_REVOKED for a session that ended because the account is suspended, so that the client can show the
+	 * suspension instead of a plain "signed out". {@code suspendedUntil} is null for an indefinite suspension.
+	 */
+	public static AppException tokenRevokedBySuspension(Instant suspendedUntil) {
+		Map<String, Object> details = new LinkedHashMap<>();
+		details.put("reason", REASON_ACCOUNT_SUSPENDED);
+		details.put("suspendedUntil", suspendedUntil);
+		return withDetails(CommonErrorCode.TOKEN_REVOKED, details);
 	}
 
 	/** 422 VALIDATION_FAILED for rules that Bean Validation annotations cannot express. */

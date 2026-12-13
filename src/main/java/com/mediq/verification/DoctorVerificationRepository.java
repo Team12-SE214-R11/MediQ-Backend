@@ -16,6 +16,8 @@ public interface DoctorVerificationRepository extends JpaRepository<DoctorVerifi
 
 	boolean existsByAccountIdAndStatusIn(UUID accountId, Collection<VerificationStatus> statuses);
 
+	boolean existsByAccountIdAndTypeAndStatus(UUID accountId, VerificationType type, VerificationStatus status);
+
 	/** The newest request of an account: {@code submitted_at DESC, id DESC} (API-DV-04). */
 	Optional<DoctorVerification> findFirstByAccountIdOrderBySubmittedAtDescIdDesc(UUID accountId);
 

@@ -12,6 +12,7 @@ import com.mediq.content.ArticleRepository;
 import com.mediq.content.QuestionRepository;
 import com.mediq.content.SearchRow;
 import com.mediq.content.TagRepository;
+import com.mediq.content.entity.Article;
 import com.mediq.content.entity.Question;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -137,6 +138,20 @@ class ContentRepositoryIntegrationTest {
 	}
 
 	@Test
+	void aWeaklySimilarTagIsNotATypoMatch() {
+		UUID nutrition = UUID.randomUUID();
+		sql.update("insert into tags (id, name) values (?, 'Dinh dưỡng')", nutrition);
+
+		// Trigram similarity of "dai thao duong" and "dinh duong" is only 0.33: unrelated, not a typo.
+		assertThat(tags.searchRanked("dai thao duong", "dai thao duong", PageRequest.of(0, 20)).getContent())
+			.isEmpty();
+		// A real typo of the same name still matches.
+		assertThat(tags.searchRanked("dinh duog", "dinh duog", PageRequest.of(0, 20)).getContent())
+			.extracting(SearchRow::getId)
+			.containsExactly(nutrition);
+	}
+
+	@Test
 	void likeWildcardsInTheKeywordAreLiteral() {
 		UUID author = insertAccount();
 		insertQuestion(author, "Đau đầu", "Nội dung", Instant.now());
@@ -180,6 +195,31 @@ class ContentRepositoryIntegrationTest {
 		assertThat(seen).doesNotHaveDuplicates();
 		assertThat(expected).hasSize(6).containsExactlyInAnyOrderElementsOf(inserted);
 		assertThat(seenForAuthor).containsExactlyElementsOf(expected);
+	}
+
+	@Test
+	void authorFeedsReturnOnlyThatAuthorsActiveArticlesAndPageWithoutRepeats() {
+		UUID author = insertAccount();
+		UUID other = insertAccount();
+		UUID tag = UUID.randomUUID();
+		sql.update("insert into tags (id, name) values (?, 'Nội khoa')", tag);
+		UUID first = insertArticle(author, "A1", "b");
+		UUID second = insertArticle(author, "A2", "b");
+		UUID deleted = insertArticle(author, "A3", "b");
+		insertArticle(other, "B1", "b");
+		sql.update("update articles set status = 'DELETED', deleted_at = now(), delete_reason = 'USER_DELETED' where id = ?", deleted);
+		sql.update("insert into article_tags (article_id, tag_id) values (?, ?)", second, tag);
+
+		List<Article> page = articles.findFeedByAuthor(author, Limit.of(1));
+		assertThat(page).hasSize(1);
+		List<Article> next = articles.findFeedByAuthorAfter(author, page.get(0).getCreatedAt(), page.get(0).getId(),
+				Limit.of(5));
+		assertThat(java.util.stream.Stream.concat(page.stream(), next.stream()).map(Article::getId))
+			.containsExactlyInAnyOrder(first, second);
+		assertThat(articles.findFeedByAuthorAndTag(author, tag, Limit.of(5))).extracting(Article::getId)
+			.containsExactly(second);
+		assertThat(articles.findFeedByAuthorAndTagAfter(author, tag, java.time.Instant.now().plusSeconds(60),
+				UUID.randomUUID(), Limit.of(5))).extracting(Article::getId).containsExactly(second);
 	}
 
 	@Test

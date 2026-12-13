@@ -12,7 +12,17 @@ public interface AccountRevocationLookup {
 
 	Optional<AccountAuthState> findAuthState(UUID accountId);
 
+	/**
+	 * The current suspension of the account, read from PostgreSQL: empty when the account is not {@code SUSPENDED}
+	 * (active, deleted or unknown). Called only on the rejection path, so the Redis cache keeps its format.
+	 */
+	Optional<Suspension> findSuspension(UUID accountId);
+
 	record AccountAuthState(boolean active, Instant tokenValidAfter) {
+	}
+
+	/** {@code until} is null for an indefinite suspension. */
+	record Suspension(Instant until) {
 	}
 
 }

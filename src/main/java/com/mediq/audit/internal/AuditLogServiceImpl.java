@@ -13,12 +13,14 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import com.mediq.audit.AuditActorLookup;
+import com.mediq.audit.AuditEntry;
 import com.mediq.audit.AuditLogRepository;
 import com.mediq.audit.AuditLogService;
 import com.mediq.audit.dto.AuditLogSummary;
 import com.mediq.audit.entity.AuditLog;
 import com.mediq.common.api.PageQuery;
 import com.mediq.common.api.PaginationResponse;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -123,6 +125,17 @@ public class AuditLogServiceImpl implements AuditLogService {
 			}
 		}
 		return Collections.unmodifiableMap(sanitized);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public List<AuditEntry> findRecent(UUID actorId, String action, String targetType, UUID targetId, int limit) {
+		return auditLogRepository
+			.findByActorIdAndActionAndTargetTypeAndTargetIdOrderByCreatedAtDescIdDesc(actorId, action, targetType,
+					targetId, Limit.of(limit))
+			.stream()
+			.map(row -> new AuditEntry(row.getMetadata(), row.getCreatedAt()))
+			.toList();
 	}
 
 }

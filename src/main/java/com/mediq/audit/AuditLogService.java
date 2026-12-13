@@ -56,4 +56,20 @@ public interface AuditLogService {
 	 */
 	List<AuditLogSummary> findTargetHistory(String targetType, UUID targetId);
 
+	/**
+	 * Records one action with its context. Same rules as {@link #record(UUID, String, String, UUID)}.
+	 *
+	 * @param metadata internal ids, versions and timestamps that explain the action; no personal data (BR-23)
+	 */
+	default void record(UUID actorId, String action, String targetType, UUID targetId, Map<String, Object> metadata) {
+		record(actorId, action, targetType, targetId, metadata, null);
+	}
+
+	/**
+	 * The newest rows an actor wrote for one action on one target, newest first, at most {@code limit}.
+	 *
+	 * @return the rows with their metadata; empty when there are none
+	 */
+	List<AuditEntry> findRecent(UUID actorId, String action, String targetType, UUID targetId, int limit);
+
 }

@@ -3,6 +3,8 @@ package com.mediq.content.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -13,6 +15,7 @@ import java.util.UUID;
 
 import com.mediq.common.api.AppException;
 import com.mediq.common.api.CommonErrorCode;
+import com.mediq.common.api.CursorQuery;
 import com.mediq.content.ArticleRepository;
 import com.mediq.content.ArticleTagRepository;
 import com.mediq.content.ContentDeletedEvent;
@@ -70,6 +73,20 @@ class ArticleServiceImplTest {
 	private void accountIs(UUID id, Role role, AccountStatus status) {
 		when(userAccounts.findActiveOrSuspendedById(id)).thenReturn(Optional
 			.of(new AccountAuthView(id, "a@example.test", "user", "User", role, status, true, null, null)));
+	}
+
+	@Test
+	void listingByAuthorUsesTheAuthorQueriesAndNarrowsByTag() {
+		UUID tag = UUID.randomUUID();
+		when(articles.findFeedByAuthor(eq(DOCTOR), any())).thenReturn(List.of());
+		when(articles.findFeedByAuthorAndTag(eq(DOCTOR), eq(tag), any())).thenReturn(List.of());
+
+		service.listByAuthor(DOCTOR, DOCTOR, null, new CursorQuery(null, null));
+		service.listByAuthor(DOCTOR, DOCTOR, tag, new CursorQuery(null, null));
+
+		verify(articles).findFeedByAuthor(eq(DOCTOR), any());
+		verify(articles).findFeedByAuthorAndTag(eq(DOCTOR), eq(tag), any());
+		verify(articles, never()).findFeed(any());
 	}
 
 	@Test
