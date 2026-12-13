@@ -28,6 +28,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
@@ -61,6 +62,9 @@ class AdminAccountAndTagIntegrationTest {
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
+
+	@Autowired
+	private PasswordEncoder passwordEncoder;
 
 	@Autowired
 	private JsonMapper jsonMapper;
@@ -248,11 +252,10 @@ class AdminAccountAndTagIntegrationTest {
 		return accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).orElseGet(() -> {
 			String username = "admin_" + suffix();
 			Account admin = Account.createNormalUser(username + "@example.test", username, "Admin " + username,
-					"$2a$10$hash", Instant.now());
+					passwordEncoder.encode("MediQ@1234"), Instant.now());
 			admin.markEmailVerified();
 			Account saved = accountRepository.saveAndFlush(admin);
 			jdbcTemplate.update("UPDATE accounts SET role = 'ADMIN' WHERE id = ?", saved.getId());
-			createdAccountIds.add(saved.getId());
 			return accountRepository.findByIdAndDeletedAtIsNull(saved.getId()).orElseThrow();
 		});
 	}
