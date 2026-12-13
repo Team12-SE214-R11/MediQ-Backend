@@ -1,5 +1,7 @@
 # Local development auxiliary services for MediQ-Backend.
 # Usage: cp .env.example .env && docker compose up -d   (all settings come from .env)
+#   docker compose up -d --wait
+name: mediq-dev
 
 services:
   mediq-postgres:
