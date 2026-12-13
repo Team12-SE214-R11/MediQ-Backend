@@ -339,6 +339,7 @@ class ModerationWorkflowIntegrationTest {
 			admin.markEmailVerified();
 			Account saved = accountRepository.saveAndFlush(admin);
 			jdbcTemplate.update("UPDATE accounts SET role = 'ADMIN' WHERE id = ?", saved.getId());
+			createdAccountIds.add(saved.getId());
 			return accountRepository.findByIdAndDeletedAtIsNull(saved.getId()).orElseThrow();
 		});
 	}
