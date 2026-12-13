@@ -89,7 +89,7 @@ class AdminAccountAndTagIntegrationTest {
 
 	@Test
 	void suspendImmediatelyRevokesTokensEvenAfterRedisLossAndUnsuspendPreservesCutoff() throws Exception {
-		Account admin = accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).orElseThrow();
+		Account admin = findOrCreateAdmin();
 		Account target = createAccount("usr_" + suffix(), Role.NORMAL_USER);
 		Account deleted = createAccount("del_" + suffix(), Role.NORMAL_USER);
 		jdbcTemplate.update("UPDATE accounts SET status = 'DELETED' WHERE id = ?", deleted.getId());
@@ -196,7 +196,7 @@ class AdminAccountAndTagIntegrationTest {
 
 	@Test
 	void createsSoftDeletesAndRecreatesTagWithNewUuidAndAuditTrail() throws Exception {
-		Account admin = accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).orElseThrow();
+		Account admin = findOrCreateAdmin();
 		String adminToken = jwtTokenProvider.issueAccessToken(admin.getId(), Role.ADMIN, "ACTIVE").token();
 		String tagName = "Cardiology " + suffix();
 
@@ -242,6 +242,18 @@ class AdminAccountAndTagIntegrationTest {
 		assertThat(firstHistory).extracting(AuditLogSummary::action).containsExactly("CREATE_TAG", "DELETE_TAG");
 		assertThat(tagRepository.findByIdAndDeletedAtIsNull(firstTagId)).isEmpty();
 		assertThat(tagRepository.findByIdAndDeletedAtIsNull(secondTagId)).isPresent();
+	}
+
+	private Account findOrCreateAdmin() {
+		return accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).orElseGet(() -> {
+			String username = "admin_" + suffix();
+			Account admin = Account.createNormalUser(username + "@example.test", username, "Admin " + username,
+					"$2a$10$hash", Instant.now());
+			admin.markEmailVerified();
+			Account saved = accountRepository.saveAndFlush(admin);
+			jdbcTemplate.update("UPDATE accounts SET role = 'ADMIN' WHERE id = ?", saved.getId());
+			return accountRepository.findByIdAndDeletedAtIsNull(saved.getId()).orElseThrow();
+		});
 	}
 
 	private Account createAccount(String username, Role role) {

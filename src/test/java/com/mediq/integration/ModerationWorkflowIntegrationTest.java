@@ -124,7 +124,7 @@ class ModerationWorkflowIntegrationTest {
 
 	@Test
 	void reportLifecycleHistoryNotificationsAndImagesWorkEndToEnd() throws Exception {
-		Account admin = accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).orElseThrow();
+		Account admin = findOrCreateAdmin();
 		Account author = createMember("author_" + suffix());
 		Account reporter = createMember("rep_" + suffix());
 
@@ -233,7 +233,7 @@ class ModerationWorkflowIntegrationTest {
 
 	@Test
 	void contentRemovalCascadesToCommentsAndImagesAndDashboardReflectsCounts() throws Exception {
-		Account admin = accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).orElseThrow();
+		Account admin = findOrCreateAdmin();
 		Account author = createMember("c_auth_" + suffix());
 		Account commenter = createMember("c_user_" + suffix());
 		Account reporter = createMember("c_rep_" + suffix());
@@ -329,6 +329,18 @@ class ModerationWorkflowIntegrationTest {
 				Integer.class, rootComment.getId());
 		assertThat(commentNotifications).isEqualTo(2);
 		jdbcTemplate.update("DELETE FROM notifications WHERE related_id = ?", rootComment.getId());
+	}
+
+	private Account findOrCreateAdmin() {
+		return accountRepository.findFirstByRoleAndDeletedAtIsNull(Role.ADMIN).orElseGet(() -> {
+			String username = "admin_" + suffix();
+			Account admin = Account.createNormalUser(username + "@example.test", username, "Admin " + username,
+					"$2a$10$hash", Instant.now());
+			admin.markEmailVerified();
+			Account saved = accountRepository.saveAndFlush(admin);
+			jdbcTemplate.update("UPDATE accounts SET role = 'ADMIN' WHERE id = ?", saved.getId());
+			return accountRepository.findByIdAndDeletedAtIsNull(saved.getId()).orElseThrow();
+		});
 	}
 
 	private Account createMember(String username) {
