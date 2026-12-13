@@ -21,6 +21,7 @@ class FlywaySeedIsolationTest {
 
 	private static final String DEFAULT_LOCATION = "classpath:db/migration";
 	private static final String SEED_DIR = "db/seed";
+	private static final String PROD_SEED_DIR = "db/seed-prod";
 	/** Mật khẩu công khai của tài khoản demo (nằm trong comment của file seed). */
 	private static final String DEMO_PASSWORD_HASH = "$2a$12$ai8Xeo2yM8HLANkDiANoD.oUGmtk/YCRSZzdFaV29jDN2ih7JZ9QS";
 
@@ -64,5 +65,23 @@ class FlywaySeedIsolationTest {
 	@Test
 	void seedIsOnlyEnabledByDevProfile() {
 		assertThat(locations(yaml("application-dev.yml"))).isEqualTo(DEFAULT_LOCATION + ",classpath:" + SEED_DIR);
+	}
+
+	@Test
+	void prodProfileOnlyIncludesProdSeedWithoutDemoData() throws IOException {
+		String prodLocations = locations(yaml("application-prod.yml"));
+		assertThat(prodLocations).isEqualTo(DEFAULT_LOCATION + ",classpath:" + PROD_SEED_DIR);
+		assertThat(prodLocations).doesNotContain("classpath:" + SEED_DIR + ",");
+		assertThat(prodLocations).doesNotEndWith("classpath:" + SEED_DIR);
+
+		Resource[] prodSeeds = new PathMatchingResourcePatternResolver().getResources("classpath:" + PROD_SEED_DIR + "/*.sql");
+		assertThat(Arrays.stream(prodSeeds).map(Resource::getFilename)).containsExactly("V1_2__seed_tags.sql");
+		for (Resource r : prodSeeds) {
+			String sql = r.getContentAsString(StandardCharsets.UTF_8);
+			assertThat(sql).as(r.getFilename() + " chứa mật khẩu demo công khai").doesNotContain(DEMO_PASSWORD_HASH);
+			assertThat(Pattern.compile("INSERT\\s+INTO\\s+(accounts|questions|articles|comments|doctor_verifications|revisions)\\b",
+					Pattern.CASE_INSENSITIVE).matcher(sql).find())
+					.as(r.getFilename() + " chứa dữ liệu nội dung mẫu").isFalse();
+		}
 	}
 }

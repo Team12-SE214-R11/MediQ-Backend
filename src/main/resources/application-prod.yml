@@ -1,0 +1,5 @@
+# Profile "prod": chỉ seed danh mục tags mặc định (không chứa tài khoản hay dữ liệu demo).
+# Bật bằng SPRING_PROFILES_ACTIVE=prod (mặc định trong docker-compose.prod.yml).
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed-prod
