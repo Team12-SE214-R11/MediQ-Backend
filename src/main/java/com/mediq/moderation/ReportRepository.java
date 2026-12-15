@@ -36,9 +36,9 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
 			@Param("now") Instant now);
 
 	/**
-	 * Locks and returns the open (PENDING or REVIEWING) reports against one question, article or comment, oldest first.
+	 * Locks and returns the open (PENDING or REVIEWING) reports against one target, oldest first.
 	 * An {@code @Modifying} query cannot return ids, so callers read the reports here (they need {@code id} and
-	 * {@code reporterId} to notify) and then call {@link #resolveOpenAgainstContent}. The row lock stops an Admin from
+	 * {@code reporterId} to notify) before resolving them. The row lock stops an Admin from
 	 * closing one of them in between, which would notify a reporter about a report the Admin already handled.
 	 */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -50,7 +50,7 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
 			                   com.mediq.moderation.entity.Report.Status.REVIEWING)
 			order by r.createdAt, r.id
 			""")
-	List<Report> lockOpenAgainstContent(@Param("targetType") Report.TargetType targetType,
+	List<Report> lockOpenAgainstTarget(@Param("targetType") Report.TargetType targetType,
 			@Param("targetId") UUID targetId);
 
 	/**

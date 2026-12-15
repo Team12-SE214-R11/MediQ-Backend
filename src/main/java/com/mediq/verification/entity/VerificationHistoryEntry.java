@@ -1,6 +1,7 @@
 package com.mediq.verification.entity;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -15,6 +16,7 @@ import jakarta.persistence.Table;
 
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
+import org.springframework.data.domain.DomainEvents;
 
 /** One append-only event of a verification request ({@code verification_history_entries}); no mutators (BR-29). */
 @Entity
@@ -64,6 +66,18 @@ public class VerificationHistoryEntry {
 		this.fromStatus = fromStatus;
 		this.toStatus = Objects.requireNonNull(toStatus, "toStatus");
 		this.reason = reason;
+	}
+
+	/** The history id identifies one decision, even after an admin reopens and rejects the same request. */
+	@DomainEvents
+	List<DecisionRecorded> decisionEvents() {
+		return switch (action) {
+			case APPROVED, REJECTED, REVOKED -> List.of(new DecisionRecorded(id));
+			case SUBMITTED, CANCELLED, REOPENED -> List.of();
+		};
+	}
+
+	public record DecisionRecorded(UUID historyId) {
 	}
 
 	public UUID getId() {

@@ -21,6 +21,8 @@ import com.mediq.audit.AuditLogService;
 import com.mediq.content.ContentDeletedEvent;
 import com.mediq.content.entity.DeleteReason;
 import com.mediq.content.entity.Revision;
+import com.mediq.notification.NotificationService;
+import com.mediq.notification.internal.NotificationEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -59,13 +62,13 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
-@Import({ ContentDeletionReportListener.class, ContentReportNotificationListener.class,
-		ContentReportNotificationWriter.class, ContentDeletionReportListenerIntegrationTest.Config.class })
+@Import({ ContentDeletionReportListener.class, ContentDeletionReportListenerIntegrationTest.Config.class })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Testcontainers
 class ContentDeletionReportListenerIntegrationTest {
 
 	@TestConfiguration
+	@ComponentScan(basePackageClasses = NotificationService.class)
 	static class Config {
 
 		@Bean
@@ -103,7 +106,7 @@ class ContentDeletionReportListenerIntegrationTest {
 
 	@BeforeEach
 	void captureLogs() {
-		notificationLogger = (Logger) LoggerFactory.getLogger(ContentReportNotificationListener.class);
+		notificationLogger = (Logger) LoggerFactory.getLogger(NotificationEventListener.class);
 		logs.start();
 		notificationLogger.addAppender(logs);
 	}
@@ -196,7 +199,8 @@ class ContentDeletionReportListenerIntegrationTest {
 
 		publishInTransaction(new ContentDeletedEvent(Revision.ContentType.ARTICLE, UUID.randomUUID(), owner,
 				DeleteReason.USER_DELETED));
-		assertThat(sql.queryForObject("select count(*) from notifications", Integer.class)).isZero();
+		assertThat(sql.queryForObject("select count(*) from notifications where related_id = ?", Integer.class,
+				questionId)).isZero();
 		verifyNoInteractions(auditLog);
 	}
 
@@ -206,9 +210,8 @@ class ContentDeletionReportListenerIntegrationTest {
 		UUID reporter = insertAccount();
 		UUID questionId = insertQuestion(realOwner);
 		insertReport(reporter, questionId, "PENDING");
-		// The owner row of the notification points at an account that does not exist, so the second insert of the
-		// notification batch breaks the foreign key. The first insert (the reporter) must not survive either.
-		UUID unknownOwner = UUID.randomUUID();
+		// The missing owner sorts after the reporter. Its FK failure must roll back the first insert too.
+		UUID unknownOwner = new UUID(-1L, -1L);
 
 		deleteQuestionAs(unknownOwner, questionId);
 
@@ -221,8 +224,8 @@ class ContentDeletionReportListenerIntegrationTest {
 				questionId)).isZero();
 		assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.ERROR).hasSize(1).first().satisfies(event -> {
 			assertThat(event.getFormattedMessage()).contains(questionId.toString());
-			// The stack trace stays, so a database failure can be debugged.
-			assertThat(event.getThrowableProxy()).isNotNull();
+			// Database exceptions can include the failed row and must not be written to the log.
+			assertThat(event.getThrowableProxy()).isNull();
 			// Ids only: the report reason and the question text never reach the log.
 			assertThat(event.getFormattedMessage()).doesNotContain("Nội dung sai sự thật").doesNotContain("Đau bụng");
 		});

@@ -2,20 +2,19 @@ package com.mediq.notification;
 
 import java.util.UUID;
 
-/**
- * Public service contract of the {@code notification} module for persisting in-app notifications inside the active
- * business transaction (FR-09).
- */
+/** In-app delivery in the caller's business transaction (FR-09, BR-19). */
 public interface NotificationService {
 
 	/**
-	 * Persists a notification for {@code recipientId}. When {@code actorId} equals {@code recipientId}, {@code actorId}
-	 * is stored as {@code null} to satisfy {@code chk_notifications_recipient}.
+	 * Reuse the event id on retries. A new decision on the same report or verification has its own id.
+	 * System acknowledgements have a null actor. A recipient's own actions are skipped.
 	 */
 	void send(UUID recipientId, UUID actorId, UUID eventId, NotificationType type, String title, String summary,
 			NotificationRelatedType relatedType, UUID relatedId);
 
-	/** Notification type matching {@code chk_notifications_type} without exposing the JPA entity. */
+	/** Auto-resolution is delivered as one independent batch after the deletion commits (PR #47). */
+	void sendAfterDeletion(ReportsResolvedByDeletion event);
+
 	enum NotificationType {
 		COMMENT_ON_QUESTION,
 		COMMENT_ON_ARTICLE,
@@ -30,7 +29,6 @@ public interface NotificationService {
 		REPORT_AGAINST_YOU_RESOLVED
 	}
 
-	/** Related target type matching {@code chk_notifications_related_type} without exposing the JPA entity. */
 	enum NotificationRelatedType {
 		QUESTION,
 		ARTICLE,
@@ -38,5 +36,4 @@ public interface NotificationService {
 		DOCTOR_VERIFICATION,
 		ACCOUNT
 	}
-
 }

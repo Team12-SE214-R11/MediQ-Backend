@@ -62,6 +62,22 @@ class CommentIntegrationTest {
 	private JwtTokenProvider tokens;
 
 	@Test
+	void notifiesOnlyTheQuestionOrImmediateParentAuthorAndSkipsSelfReplies() throws Exception {
+		UUID author = account(Role.NORMAL_USER);
+		UUID commenter = account(Role.NORMAL_USER);
+		UUID responder = account(Role.VERIFIED_DOCTOR);
+		UUID question = question(author);
+		UUID parent = createRootComment(question, commenter, "Private comment text");
+		UUID reply = addReply(parent, responder, Role.VERIFIED_DOCTOR);
+		UUID selfReply = addReply(parent, commenter, Role.NORMAL_USER);
+
+		assertCommentNotification(parent, "COMMENT_ON_QUESTION", commenter, author, "QUESTION", question);
+		assertCommentNotification(reply, "REPLY_TO_COMMENT", responder, commenter, "COMMENT", parent);
+		assertThat(sql.queryForList("select id from notifications where event_id = ?", UUID.class, selfReply))
+			.isEmpty();
+	}
+
+	@Test
 	void traversesEachReplyLevelAndSoftDeletesOnlyTheOwnedBranch() throws Exception {
 		UUID author = account(Role.NORMAL_USER);
 		UUID responder = account(Role.VERIFIED_DOCTOR);
@@ -84,8 +100,8 @@ class CommentIntegrationTest {
 		UUID grandchild = addReply(reply, author, Role.NORMAL_USER);
 		UUID sibling = createRootComment(rootId, author, "Sibling root");
 		assertThat(notificationCount(parent, "COMMENT_ON_QUESTION", author)).isZero();
-		assertThat(notificationCount(reply, "REPLY_TO_COMMENT", author)).isEqualTo(1);
-		assertThat(notificationCount(grandchild, "REPLY_TO_COMMENT", responder)).isEqualTo(1);
+		assertCommentNotification(reply, "REPLY_TO_COMMENT", responder, author, "COMMENT", parent);
+		assertCommentNotification(grandchild, "REPLY_TO_COMMENT", author, responder, "COMMENT", reply);
 
 		// Both roots may share createdAt inside this transaction; the ID tie breaker must continue correctly.
 		JsonNode firstPage = body(mvc.perform(get(API).param("rootType", "QUESTION")
@@ -138,7 +154,8 @@ class CommentIntegrationTest {
 				.contentType(MediaType.APPLICATION_JSON).content(request))
 			.andExpect(status().isCreated()).andExpect(jsonPath("$.rootType").value("ARTICLE")).andReturn());
 		UUID reply = addReply(parent, articleAuthor, Role.VERIFIED_DOCTOR);
-		assertThat(notificationCount(parent, "COMMENT_ON_ARTICLE", articleAuthor)).isEqualTo(1);
+		assertCommentNotification(parent, "COMMENT_ON_ARTICLE", reader, articleAuthor, "ARTICLE", article);
+		assertCommentNotification(reply, "REPLY_TO_COMMENT", articleAuthor, reader, "COMMENT", parent);
 		assertThat(sql.queryForObject("""
 				select count(*) from comments where root_type = 'ARTICLE' and root_id = ? and deleted_at is null
 				""", Long.class, article)).isEqualTo(2);
@@ -413,6 +430,24 @@ class CommentIntegrationTest {
 				values (?, ?, 'COMMENT', ?, 'Example reason')
 				""", id, reporter, comment);
 		return id;
+	}
+
+	private void assertCommentNotification(UUID eventId, String type, UUID actor, UUID recipient, String relatedType,
+			UUID relatedId) {
+		// Query by event alone so a second delivery to the root author also fails the assertion.
+		var row = sql.queryForMap("""
+				select type, actor_id, recipient_id, related_type, related_id, status, read_at, title, summary
+				from notifications where event_id = ?
+				""", eventId);
+		assertThat(row).containsEntry("type", type)
+			.containsEntry("actor_id", actor).containsEntry("recipient_id", recipient)
+			.containsEntry("related_type", relatedType).containsEntry("related_id", relatedId)
+			.containsEntry("status", "UNREAD").containsEntry("read_at", null);
+		String content = sql.queryForObject("select content from comments where id = ?", String.class, eventId);
+		for (String field : new String[] { "title", "summary" }) {
+			assertThat((String) row.get(field)).isNotBlank()
+				.doesNotContain("Comment test member", "comment." + actor, content);
+		}
 	}
 
 	private long notificationCount(UUID eventId, String type, UUID recipient) {
