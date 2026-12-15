@@ -1,7 +1,6 @@
 package com.mediq.notification.internal;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.UUID;
 
 import com.mediq.common.api.AppException;
@@ -17,17 +16,28 @@ import com.mediq.notification.dto.UnreadCountResponse;
 import com.mediq.notification.entity.Notification.Status;
 import com.mediq.notification.internal.NotificationInboxRepository.Entry;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class NotificationServiceImpl implements NotificationService {
 
+	private static final Logger log = LoggerFactory.getLogger(NotificationServiceImpl.class);
+
 	private final NotificationWriteRepository notifications;
+	private final TransactionTemplate deliveryTransaction;
 	private final NotificationInboxRepository inbox;
 
-	NotificationServiceImpl(NotificationWriteRepository notifications, NotificationInboxRepository inbox) {
+	NotificationServiceImpl(NotificationWriteRepository notifications, NotificationInboxRepository inbox,
+			PlatformTransactionManager transactionManager) {
+		this.deliveryTransaction = new TransactionTemplate(transactionManager);
+		this.deliveryTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		this.notifications = notifications;
 		this.inbox = inbox;
 	}
@@ -91,7 +101,6 @@ public class NotificationServiceImpl implements NotificationService {
 	}
 
 	@Override
-	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public void sendAfterDeletion(ReportsResolvedByDeletion event) {
 		record Delivery(UUID recipientId, UUID eventId, NotificationType type, String title, String summary) {
 		}
@@ -108,7 +117,7 @@ public class NotificationServiceImpl implements NotificationService {
 					"Báo cáo của bạn đã được xử lý", reporterSummary));
 		}
 		// UC-ADM-004: only one notice for the owner, even when several reporters are involved.
-		if (!account && !event.reports().isEmpty()) {
+		if (!account && event.ownerId() != null && !event.reports().isEmpty()) {
 			String ownerSummary = switch (event.cause()) {
 				case OWNER_DELETED -> "Nội dung của bạn từng bị báo cáo và đã được xoá, nên báo cáo được đóng lại.";
 				case ADMIN_REMOVED -> "Quản trị viên đã gỡ nội dung của bạn và đóng báo cáo liên quan.";
@@ -116,11 +125,19 @@ public class NotificationServiceImpl implements NotificationService {
 			deliveries.add(new Delivery(event.ownerId(), event.targetId(), NotificationType.REPORT_AGAINST_YOU_RESOLVED,
 					"Báo cáo về nội dung của bạn đã được xử lý", ownerSummary));
 		}
-		// Each insert locks its recipient. Use PostgreSQL's unsigned UUID order across concurrent batches.
-		deliveries.sort(Comparator.comparing(delivery -> delivery.recipientId().toString()));
 		for (var delivery : deliveries) {
-			send(delivery.recipientId(), null, delivery.eventId(), delivery.type(), delivery.title(),
-					delivery.summary(), event.targetType(), event.targetId());
+			if (delivery.recipientId().equals(event.removingAdminId())) {
+				continue;
+			}
+			try {
+				deliveryTransaction.executeWithoutResult(tx ->
+					send(delivery.recipientId(), null, delivery.eventId(), delivery.type(), delivery.title(),
+							delivery.summary(), event.targetType(), event.targetId()));
+			}
+			catch (RuntimeException ex) {
+				// SQL exceptions can contain private row data. Record only the target identifier.
+				log.error("Could not deliver report notification for deleted target {}", event.targetId());
+			}
 		}
 	}
 }

@@ -233,6 +233,17 @@ class ModerationWorkflowIntegrationTest {
 		Integer notificationCount = jdbcTemplate.queryForObject(
 				"SELECT COUNT(*) FROM notifications WHERE related_id = ?", Integer.class, question.getId());
 		assertThat(notificationCount).isEqualTo(7);
+		// Rejecting a reopened report is a new decision. Each notification carries the ID of its audit row.
+		assertThat(jdbcTemplate.queryForObject("""
+				select count(*) from notifications n join audit_logs a on a.id = n.event_id and a.action = n.type
+				where a.target_id = ? and n.recipient_id = ? and n.type in ('REPORT_REJECTED', 'REPORT_REOPENED')
+				""", Integer.class, reportId, reporter.getId())).isEqualTo(4);
+		assertThat(jdbcTemplate.queryForList("""
+				select type from notifications where event_id = ? and recipient_id = ?
+				""", String.class, reportId, reporter.getId())).containsExactlyInAnyOrder("REPORT_CREATED", "REPORT_RESOLVED");
+		assertThat(jdbcTemplate.queryForMap("""
+				select recipient_id, actor_id from notifications where event_id = ? and type = 'REPORT_AGAINST_YOU_RESOLVED'
+				""", reportId)).containsEntry("recipient_id", author.getId()).containsEntry("actor_id", null);
 	}
 
 	@Test

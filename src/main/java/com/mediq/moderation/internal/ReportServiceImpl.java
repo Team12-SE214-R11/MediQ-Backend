@@ -14,8 +14,6 @@ import com.mediq.moderation.dto.ReportCreated;
 import com.mediq.moderation.entity.Report;
 import com.mediq.moderation.entity.Report.Status;
 import com.mediq.moderation.entity.Report.TargetType;
-import com.mediq.notification.NotificationService;
-import com.mediq.notification.NotificationService.NotificationType;
 import com.mediq.security.Role;
 import com.mediq.social.CommentModerationService;
 import com.mediq.social.CommentModerationService.CommentView;
@@ -37,17 +35,14 @@ public class ReportServiceImpl implements ReportService {
 	private final UserAccountService userAccountService;
 	private final ContentModerationService contentModerationService;
 	private final CommentModerationService commentModerationService;
-	private final NotificationService notificationService;
 
 	/** Creates the user report submission service. */
 	public ReportServiceImpl(ReportRepository reportRepository, UserAccountService userAccountService,
-			ContentModerationService contentModerationService, CommentModerationService commentModerationService,
-			NotificationService notificationService) {
+			ContentModerationService contentModerationService, CommentModerationService commentModerationService) {
 		this.reportRepository = reportRepository;
 		this.userAccountService = userAccountService;
 		this.contentModerationService = contentModerationService;
 		this.commentModerationService = commentModerationService;
-		this.notificationService = notificationService;
 	}
 
 	/**
@@ -76,10 +71,6 @@ public class ReportServiceImpl implements ReportService {
 			}
 			throw ex;
 		}
-
-		notificationService.send(reporterId, null, saved.getId(), NotificationType.REPORT_CREATED,
-				"Báo cáo đã được ghi nhận", "Báo cáo vi phạm của bạn đã được tiếp nhận và đang chờ xem xét.",
-				ReportMapper.toRelatedType(targetType), targetId);
 
 		return new ReportCreated(saved.getId(), saved.getTargetType(), saved.getTargetId(), saved.getReason(),
 				saved.getStatus(), saved.getCreatedAt());

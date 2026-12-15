@@ -26,7 +26,7 @@ import com.mediq.notification.NotificationService;
 import com.mediq.notification.NotificationService.NotificationRelatedType;
 import com.mediq.notification.ReportsResolvedByDeletion;
 import com.mediq.notification.ReportsResolvedByDeletion.ResolvedReport;
-import com.mediq.notification.internal.NotificationEventListener;
+import com.mediq.notification.internal.NotificationServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,7 +57,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 /**
  * The rollback rules for reports closed by a content deletion (decision of the moderation owner on PR #47):
  * closing the reports and the audit rows share the delete transaction, so a failure there undoes the deletion; the
- * notifications are written after the commit in a transaction of their own, so a failure there is logged and the
+ * notifications are written after the commit in separate transactions, so a failure there is logged and the
  * deletion stands.
  *
  * <p>The AFTER_COMMIT listener only fires on a real commit, so these tests do not run inside the usual rolled-back
@@ -110,7 +110,7 @@ class ContentDeletionReportListenerIntegrationTest {
 
 	@BeforeEach
 	void captureLogs() {
-		notificationLogger = (Logger) LoggerFactory.getLogger(NotificationEventListener.class);
+		notificationLogger = (Logger) LoggerFactory.getLogger(NotificationServiceImpl.class);
 		logs.start();
 		notificationLogger.addAppender(logs);
 	}
@@ -296,7 +296,7 @@ class ContentDeletionReportListenerIntegrationTest {
 		UUID reporter = insertAccount();
 		UUID questionId = insertQuestion(realOwner);
 		insertReport(reporter, questionId, "PENDING");
-		// The missing owner sorts after the reporter. Its FK failure must roll back the first insert too.
+		// The owner delivery fails its FK. The reporter's independent delivery must still commit.
 		UUID unknownOwner = new UUID(-1L, -1L);
 
 		deleteQuestionAs(unknownOwner, questionId);
@@ -306,8 +306,8 @@ class ContentDeletionReportListenerIntegrationTest {
 		assertThat(sql.queryForObject("select status from reports where target_id = ?", String.class, questionId))
 			.isEqualTo("RESOLVED");
 		verify(auditLog).record(isNull(), eq("REPORT_RESOLVED"), eq("REPORT"), any(UUID.class));
-		assertThat(sql.queryForObject("select count(*) from notifications where related_id = ?", Integer.class,
-				questionId)).isZero();
+		assertThat(sql.queryForList("select recipient_id from notifications where related_id = ?", UUID.class,
+				questionId)).containsExactly(reporter);
 		assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.ERROR).hasSize(1).first().satisfies(event -> {
 			assertThat(event.getFormattedMessage()).contains(questionId.toString());
 			// Database exceptions can include the failed row and must not be written to the log.

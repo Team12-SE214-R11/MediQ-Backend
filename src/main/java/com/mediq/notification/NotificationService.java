@@ -28,7 +28,7 @@ public interface NotificationService {
 	void send(UUID recipientId, UUID actorId, UUID eventId, NotificationType type, String title, String summary,
 			NotificationRelatedType relatedType, UUID relatedId);
 
-	/** Auto-resolution is delivered as one independent batch after the deletion commits (PR #47). */
+	/** After deletion commits, each report notification is delivered in its own transaction. */
 	void sendAfterDeletion(ReportsResolvedByDeletion event);
 
 	enum Filter {

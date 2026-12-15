@@ -19,7 +19,7 @@ class NotificationWriteRepository {
 	void insertIfDeliverable(UUID recipientId, UUID actorId, UUID eventId, NotificationType type, String title,
 			String summary, NotificationRelatedType relatedType, UUID relatedId) {
 		// FOR SHARE blocks account deletion (BR-27) but allows simultaneous deliveries. A missing
-		// recipient should still fail the FK and roll back the entire batch, unlike a deleted one.
+		// recipient still fails the FK; a deleted account is deliberately skipped.
 		jdbc.sql("""
 				insert into notifications (recipient_id, actor_id, event_id, type, title, summary, related_type, related_id)
 				select :recipient, :actor, :event, :type, :title, :summary, :relatedType, :related

@@ -3,6 +3,7 @@ package com.mediq.moderation;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.moderation.entity.Report;
@@ -16,6 +17,10 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface ReportRepository extends JpaRepository<Report, UUID> {
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select r from Report r where r.id = :id")
+	Optional<Report> lockById(@Param("id") UUID id);
 
 	/**
 	 * Closes every open (PENDING or REVIEWING) report that targets the account, as the system: no admin handled it.
