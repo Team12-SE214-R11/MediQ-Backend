@@ -1,6 +1,7 @@
 package com.mediq.moderation.internal;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,14 +20,13 @@ import com.mediq.moderation.ReportRepository;
 import com.mediq.moderation.dto.ContentRemovalResponse;
 import com.mediq.moderation.entity.Report;
 import com.mediq.moderation.entity.Report.TargetType;
-import com.mediq.notification.NotificationService;
 import com.mediq.notification.NotificationService.NotificationRelatedType;
 import com.mediq.notification.NotificationService.NotificationType;
 import com.mediq.social.CommentModerationService;
 import com.mediq.social.CommentModerationService.CascadedCommentView;
 import com.mediq.social.CommentModerationService.CommentRootType;
 import com.mediq.social.CommentModerationService.CommentView;
-import com.mediq.user.UserAccountService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,27 +44,24 @@ public class ContentRemovalServiceImpl implements ContentRemovalService {
 	private final ContentModerationService contentModerationService;
 	private final CommentModerationService commentModerationService;
 	private final ReportRepository reportRepository;
-	private final UserAccountService userAccountService;
-	private final NotificationService notificationService;
+	private final ApplicationEventPublisher eventPublisher;
 	private final AuditLogService auditLogService;
 
 	/** Creates the service with content, comment, report, user, notification, and audit collaborators. */
 	public ContentRemovalServiceImpl(ContentModerationService contentModerationService,
 			CommentModerationService commentModerationService, ReportRepository reportRepository,
-			UserAccountService userAccountService, NotificationService notificationService,
-			AuditLogService auditLogService) {
+			ApplicationEventPublisher eventPublisher, AuditLogService auditLogService) {
 		this.contentModerationService = contentModerationService;
 		this.commentModerationService = commentModerationService;
 		this.reportRepository = reportRepository;
-		this.userAccountService = userAccountService;
-		this.notificationService = notificationService;
+		this.eventPublisher = eventPublisher;
 		this.auditLogService = auditLogService;
 	}
 
 	/**
 	 * Removes the target content in one transaction (letting PostgreSQL triggers cascade comments and images), records
-	 * {@code CONTENT_REMOVED}, closes open reports on both the removed target and cascaded child comments, and sends
-	 * {@code API-ADM-09} notifications.
+	 * {@code CONTENT_REMOVED}, closes open reports on both the removed target and cascaded child comments, and queues
+	 * notifications that are delivered only after this transaction commits (PR #47 section 5.2).
 	 */
 	@Override
 	@Transactional
@@ -75,17 +72,18 @@ public class ContentRemovalServiceImpl implements ContentRemovalService {
 			case ARTICLE -> contentModerationService.removeRootContentByAdmin(RootKind.ARTICLE, contentId);
 			case COMMENT -> commentModerationService.removeCommentByAdmin(contentId);
 		};
-		String normalizedReason = (reason == null || reason.isEmpty()) ? null : reason;
+		String normalizedReason = (reason == null || reason.isBlank()) ? null : reason.strip();
 		Map<String, Object> metadata = new LinkedHashMap<>();
 		metadata.put("reason", normalizedReason);
 		auditLogService.record(adminId, ACTION_CONTENT_REMOVED, contentType.name(), contentId, metadata, ipAddress);
 
+		List<ContentRemovalNotices.Notice> notices = new ArrayList<>();
 		TargetType primaryTargetType = TargetType.valueOf(contentType.name());
 		String primaryNote = normalizedReason != null ? normalizedReason : DEFAULT_REMOVAL_NOTE;
 		UUID primaryOwnerId = resolveOwnerId(contentType, contentId);
 		closeReportsAndNotify(adminId, primaryTargetType, List.of(contentId),
 				primaryOwnerId != null ? Map.of(contentId, primaryOwnerId) : Map.of(), primaryNote, "CONTENT_REMOVED",
-				deletedAt, ipAddress);
+				deletedAt, ipAddress, notices);
 
 		List<CascadedCommentView> cascadedComments = findCascadedComments(contentType, contentId, deletedAt);
 		if (!cascadedComments.isEmpty()) {
@@ -94,7 +92,10 @@ public class ContentRemovalServiceImpl implements ContentRemovalService {
 				.collect(Collectors.toMap(CascadedCommentView::id, CascadedCommentView::authorId));
 			String cascadeReason = contentType == ContentType.COMMENT ? "CASCADE_FROM_PARENT" : "CASCADE_FROM_ROOT";
 			closeReportsAndNotify(adminId, TargetType.COMMENT, cascadedIds, commentOwners, CASCADE_REMOVAL_NOTE,
-					cascadeReason, deletedAt, ipAddress);
+					cascadeReason, deletedAt, ipAddress, notices);
+		}
+		if (!notices.isEmpty()) {
+			eventPublisher.publishEvent(new ContentRemovalNotices(notices));
 		}
 
 		return new ContentRemovalResponse(contentType, contentId, "DELETED", deletedAt);
@@ -128,7 +129,7 @@ public class ContentRemovalServiceImpl implements ContentRemovalService {
 
 	private void closeReportsAndNotify(UUID adminId, TargetType targetType, List<UUID> targetIds,
 			Map<UUID, UUID> ownerByTargetId, String resolutionNote, String auditReason, Instant now,
-			String ipAddress) {
+			String ipAddress, List<ContentRemovalNotices.Notice> notices) {
 		List<Report> openReports = reportRepository.lockOpenAgainstContents(targetType, targetIds);
 		if (openReports.isEmpty()) {
 			return;
@@ -143,29 +144,21 @@ public class ContentRemovalServiceImpl implements ContentRemovalService {
 							auditReason),
 					ipAddress);
 
-			UUID reporterEventId = UUID.randomUUID();
-			notifyIfAccountPresent(report.getReporterId(), adminId, reporterEventId, NotificationType.REPORT_RESOLVED,
-					"Báo cáo đã được xử lý", "Nội dung bạn báo cáo đã bị quản trị viên gỡ bỏ.", relatedType,
-					report.getTargetId());
+			// Report ids are final after RESOLVED, so a retry reuses the same event id (UNIQUE event_id, recipient, type).
+			notices.add(new ContentRemovalNotices.Notice(report.getReporterId(), report.getId(),
+					NotificationType.REPORT_RESOLVED, "Báo cáo đã được xử lý",
+					"Nội dung bạn báo cáo đã bị quản trị viên gỡ bỏ.", relatedType, report.getTargetId()));
 
 			if (notifiedTargets.add(report.getTargetId())) {
 				UUID ownerId = ownerByTargetId.get(report.getTargetId());
 				if (ownerId != null) {
-					notifyIfAccountPresent(ownerId, adminId, UUID.randomUUID(),
+					notices.add(new ContentRemovalNotices.Notice(ownerId, report.getTargetId(),
 							NotificationType.REPORT_AGAINST_YOU_RESOLVED, "Nội dung của bạn đã bị gỡ bỏ",
 							"Nội dung của bạn đã bị quản trị viên gỡ bỏ do vi phạm quy định cộng đồng.", relatedType,
-							report.getTargetId());
+							report.getTargetId()));
 				}
 			}
 		}
-	}
-
-	private void notifyIfAccountPresent(UUID recipientId, UUID actorId, UUID eventId, NotificationType type,
-			String title, String summary, NotificationRelatedType relatedType, UUID relatedId) {
-		if (userAccountService.findActiveOrSuspendedById(recipientId).isEmpty()) {
-			return;
-		}
-		notificationService.send(recipientId, actorId, eventId, type, title, summary, relatedType, relatedId);
 	}
 
 }

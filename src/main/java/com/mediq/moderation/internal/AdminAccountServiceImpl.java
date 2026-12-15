@@ -78,7 +78,7 @@ public class AdminAccountServiceImpl implements AdminAccountService {
 		if (adminId.equals(targetUserId)) {
 			throw new AppException(ModerationErrorCode.CANNOT_SUSPEND_SELF);
 		}
-		String normalizedReason = (reason == null || reason.isEmpty()) ? null : reason;
+		String normalizedReason = (reason == null || reason.isBlank()) ? null : reason.strip();
 		Instant suspendedUntil;
 		try {
 			suspendedUntil = userAccountService.suspendActiveAccount(targetUserId, days, normalizedReason);
@@ -89,6 +89,7 @@ public class AdminAccountServiceImpl implements AdminAccountService {
 
 		Map<String, Object> metadata = new LinkedHashMap<>();
 		metadata.put("days", days);
+		metadata.put("suspendedUntil", suspendedUntil == null ? null : suspendedUntil.toString());
 		metadata.put("reason", normalizedReason);
 		auditLogService.record(adminId, ACTION_SUSPEND, TARGET_TYPE_ACCOUNT, targetUserId, metadata, ipAddress);
 

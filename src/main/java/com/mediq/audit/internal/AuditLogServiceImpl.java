@@ -24,6 +24,7 @@ import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -57,7 +58,7 @@ public class AuditLogServiceImpl implements AuditLogService {
 
 	/** Validates formatting constraints, strips sensitive keys from metadata, and inserts an immutable audit row. */
 	@Override
-	@Transactional
+	@Transactional(propagation = Propagation.MANDATORY)
 	public UUID record(UUID actorId, String action, String targetType, UUID targetId, Map<String, Object> metadata,
 			String ipAddress) {
 		String normalizedAction = requireUpperSnakeCase(action, "action");

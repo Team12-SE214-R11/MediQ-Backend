@@ -28,6 +28,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Verifies {@code audit_logs} immutability triggers, BR-29 deleted-actor masking, and {@code GET /admin/audit-logs}
@@ -42,6 +43,9 @@ class AuditLogIntegrationTest {
 
 	@Autowired
 	private AuditLogService auditLogService;
+
+	@Autowired
+	private TransactionTemplate transactionTemplate;
 
 	@Autowired
 	private AccountRepository accountRepository;
@@ -97,10 +101,10 @@ class AuditLogIntegrationTest {
 		Account deletedActor = createAccount(Role.NORMAL_USER, true);
 		UUID targetId = UUID.randomUUID();
 
-		UUID deletedEntryId = auditLogService.record(deletedActor.getId(), "DELETE_ACCOUNT", "ACCOUNT",
-				deletedActor.getId(), Map.of(), null);
-		UUID adminEntryId = auditLogService.record(admin.getId(), "SUSPEND", "ACCOUNT", targetId,
-				Map.of("days", 7, "reason", "Policy violation"), "127.0.0.1");
+		UUID deletedEntryId = transactionTemplate.execute(status -> auditLogService.record(deletedActor.getId(),
+				"DELETE_ACCOUNT", "ACCOUNT", deletedActor.getId(), Map.of(), null));
+		UUID adminEntryId = transactionTemplate.execute(status -> auditLogService.record(admin.getId(), "SUSPEND",
+				"ACCOUNT", targetId, Map.of("days", 7, "reason", "Policy violation"), "127.0.0.1"));
 		createdAuditIds.add(deletedEntryId);
 		createdAuditIds.add(adminEntryId);
 
