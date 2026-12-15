@@ -114,21 +114,24 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 			     ORDER BY uploaded_at, id
 			     LIMIT :batchSize FOR UPDATE SKIP LOCKED
 			)
-			UPDATE images i SET status = 'ORPHANED' FROM due WHERE i.id = due.id
+			UPDATE images i SET status = 'ORPHANED' FROM due WHERE i.id = due.id AND i.status = 'PENDING'
 			""", nativeQuery = true)
 	int markExpiredPendingAsOrphaned(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
 
-	/** Fetches a batch of {@code ORPHANED} image object keys for MinIO purge. */
+	/** Keyset order lets a scan move past failed images. Locked rows are retried by the next run. */
 	@Query(value = """
-			SELECT id AS id, original_key AS originalKey, display_key AS displayKey, thumbnail_key AS thumbnailKey
+			SELECT id, uploaded_at AS "uploadedAt", original_key AS "originalKey",
+			       display_key AS "displayKey", thumbnail_key AS "thumbnailKey"
 			  FROM images
-			 WHERE status = 'ORPHANED'
+			 WHERE status = 'ORPHANED' AND uploaded_at <= :startedAt
+			   AND (CAST(:afterTime AS timestamptz) IS NULL OR (uploaded_at, id) > (:afterTime, :afterId))
 			 ORDER BY uploaded_at, id
-			 LIMIT :batchSize
+			 LIMIT :batchSize FOR UPDATE SKIP LOCKED
 			""", nativeQuery = true)
-	List<OrphanedImageProjection> findOrphanedBatch(@Param("batchSize") int batchSize);
+	List<OrphanedImageProjection> findOrphanedBatch(@Param("startedAt") Instant startedAt,
+			@Param("afterTime") Instant afterTime, @Param("afterId") UUID afterId, @Param("batchSize") int batchSize);
 
-	/** Physically deletes {@code ORPHANED} image rows after their MinIO objects have been removed. */
+	/** Removes metadata only after all three objects have been purged. */
 	@Modifying(clearAutomatically = true, flushAutomatically = true)
 	@Query("delete from Image i where i.id in :ids and i.status = com.mediq.content.entity.Image.Status.ORPHANED")
 	int deleteOrphanedByIds(@Param("ids") Collection<UUID> ids);
@@ -137,6 +140,8 @@ public interface ImageRepository extends JpaRepository<Image, UUID> {
 	interface OrphanedImageProjection {
 
 		UUID getId();
+
+		Instant getUploadedAt();
 
 		String getOriginalKey();
 

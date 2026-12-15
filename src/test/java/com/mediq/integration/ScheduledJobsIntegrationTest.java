@@ -3,6 +3,7 @@ package com.mediq.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -150,33 +151,40 @@ class ScheduledJobsIntegrationTest {
 	@Test
 	void orphanImageCleanupPurgesOnlyPendingOlderThanOneHourAndLogsJobRun() {
 		Account uploader = createActiveAccount();
-		Image stale = imageRepository.saveAndFlush(new Image(uploader.getId(), "stale/orig.jpg", "stale/disp.jpg",
-				"stale/thumb.jpg", "image/jpeg", 1024));
-		Image recent = imageRepository.saveAndFlush(new Image(uploader.getId(), "recent/orig.jpg", "recent/disp.jpg",
-				"recent/thumb.jpg", "image/jpeg", 1024));
-		createdImageIds.add(stale.getId());
-		createdImageIds.add(recent.getId());
-
-		// Bypass immutable uploaded_at column check via trigger toggle to age only the stale row beyond 1 hour.
-		jdbcTemplate.execute("ALTER TABLE images DISABLE TRIGGER trg_images_lifecycle");
-		try {
-			jdbcTemplate.update("UPDATE images SET uploaded_at = ? WHERE id = ?",
-					Timestamp.from(Instant.now().minus(Duration.ofHours(2))), stale.getId());
-		}
-		finally {
-			jdbcTemplate.execute("ALTER TABLE images ENABLE TRIGGER trg_images_lifecycle");
-		}
+		UUID stale = UUID.randomUUID();
+		UUID recent = UUID.randomUUID();
+		UUID malformed = UUID.randomUUID();
+		String stalePrefix = "content/" + stale + "/";
+		String recentPrefix = "content/" + recent + "/";
+		String malformedPrefix = "content/" + malformed + "/";
+		Instant now = Instant.now();
+		insertImage(uploader.getId(), stale, stalePrefix, stalePrefix + "thumbnail.jpg", now.minus(Duration.ofHours(2)));
+		insertImage(uploader.getId(), recent, recentPrefix, recentPrefix + "thumbnail.jpg", now);
+		// One inconsistent key would remove another image. Keep the row and all its objects for inspection.
+		insertImage(uploader.getId(), malformed, malformedPrefix, recentPrefix + "thumbnail.jpg",
+				now.minus(Duration.ofHours(2)));
 
 		orphanImageCleanupJob.run();
 
-		verify(storageAdapter).deletePublicObjects(List.of("stale/orig.jpg", "stale/disp.jpg", "stale/thumb.jpg"));
-		assertThat(imageRepository.findById(stale.getId())).isEmpty();
-		assertThat(imageRepository.findById(recent.getId())).isPresent();
+		verify(storageAdapter).deletePublicObjects(List.of(
+				stalePrefix + "original.jpg", stalePrefix + "display.jpg", stalePrefix + "thumbnail.jpg"));
+		verifyNoMoreInteractions(storageAdapter);
+		assertThat(imageRepository.findById(stale)).isEmpty();
+		assertThat(imageRepository.findById(recent).orElseThrow().getStatus()).isEqualTo(Image.Status.PENDING);
+		assertThat(imageRepository.findById(malformed).orElseThrow().getStatus()).isEqualTo(Image.Status.ORPHANED);
 
 		List<JobRun> runs = jobRunRepository.findTop20ByJobNameOrderByStartedAtDesc(JobName.ORPHAN_IMAGE_CLEANUP);
 		assertThat(runs).isNotEmpty();
 		assertThat(runs.get(0).getStatus()).isEqualTo(JobRunStatus.SUCCESS);
 		assertThat(runs.get(0).getProcessedCount()).isEqualTo(1);
+	}
+
+	private void insertImage(UUID uploader, UUID id, String prefix, String thumbnailKey, Instant uploadedAt) {
+		jdbcTemplate.update("""
+				insert into images (id, uploader_id, original_key, display_key, thumbnail_key, mime_type, size_bytes, uploaded_at)
+				values (?, ?, ?, ?, ?, 'image/jpeg', 1024, ?)
+				""", id, uploader, prefix + "original.jpg", prefix + "display.jpg", thumbnailKey, Timestamp.from(uploadedAt));
+		createdImageIds.add(id);
 	}
 
 	@Test

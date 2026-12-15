@@ -1,8 +1,8 @@
 package com.mediq.content;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -36,25 +36,25 @@ class ImageCleanupServiceImplTest {
 	void cleanupMarksPendingPurgesStorageAndDeletesOnlySucceededOrphanedRows() {
 		UUID okId = UUID.randomUUID();
 		UUID failedId = UUID.randomUUID();
-		OrphanedImageProjection okProj = projection(okId, "orig-1", "disp-1", "thumb-1");
-		OrphanedImageProjection failedProj = projection(failedId, "orig-2", "disp-2", "thumb-2");
+		OrphanedImageProjection okProj = projection(okId);
+		OrphanedImageProjection failedProj = projection(failedId);
 
-		when(imageRepository.findOrphanedBatch(200)).thenReturn(List.of(okProj, failedProj));
+		when(imageRepository.findOrphanedBatch(FIXED_NOW, null, null, 200)).thenReturn(List.of(okProj, failedProj));
 		doThrow(new StorageException("minio timeout", null)).when(storage)
-			.deletePublicObjects(List.of("orig-2", "disp-2", "thumb-2"));
+			.deletePublicObjects(keys(failedId));
 		when(imageRepository.deleteOrphanedByIds(List.of(okId))).thenReturn(1);
 
 		int deleted = service.cleanupOrphanedImages(Duration.ofHours(1), 200);
 
 		assertThat(deleted).isEqualTo(1);
 		verify(imageRepository).markExpiredPendingAsOrphaned(FIXED_NOW.minus(Duration.ofHours(1)), 200);
-		verify(storage).deletePublicObjects(List.of("orig-1", "disp-1", "thumb-1"));
+		verify(storage).deletePublicObjects(keys(okId));
 		verify(imageRepository).deleteOrphanedByIds(List.of(okId));
 	}
 
 	@Test
 	void cleanupReturnsZeroWhenNoOrphanedImagesExist() {
-		when(imageRepository.findOrphanedBatch(200)).thenReturn(List.of());
+		when(imageRepository.findOrphanedBatch(FIXED_NOW, null, null, 200)).thenReturn(List.of());
 
 		int deleted = service.cleanupOrphanedImages(Duration.ofHours(1), 200);
 
@@ -63,28 +63,53 @@ class ImageCleanupServiceImplTest {
 		verify(imageRepository, never()).deleteOrphanedByIds(any());
 	}
 
-	private static OrphanedImageProjection projection(UUID id, String orig, String disp, String thumb) {
-		return new OrphanedImageProjection() {
-			@Override
-			public UUID getId() {
-				return id;
-			}
+	@Test
+	void advancesPastAFailedPageWithTheSameTimestampAndRetriesFromTheBeginningNextRun() {
+		UUID firstId = UUID.fromString("00000000-0000-4000-8000-000000000001");
+		UUID nextId = UUID.fromString("00000000-0000-4000-8000-000000000002");
+		var first = projection(firstId);
+		var next = projection(nextId);
 
-			@Override
-			public String getOriginalKey() {
-				return orig;
-			}
+		when(imageRepository.findOrphanedBatch(FIXED_NOW, null, null, 1)).thenReturn(List.of(first));
+		when(imageRepository.findOrphanedBatch(FIXED_NOW, FIXED_NOW, firstId, 1))
+			.thenReturn(List.of(next)).thenReturn(List.of());
+		doThrow(new StorageException("failed key must stay private", null)).doNothing()
+			.when(storage).deletePublicObjects(keys(firstId));
+		when(imageRepository.deleteOrphanedByIds(List.of(nextId))).thenReturn(1);
+		when(imageRepository.deleteOrphanedByIds(List.of(firstId))).thenReturn(1);
 
-			@Override
-			public String getDisplayKey() {
-				return disp;
-			}
+		assertThat(service.cleanupOrphanedImages(Duration.ofHours(1), 1)).isEqualTo(1);
+		verify(imageRepository, never()).deleteOrphanedByIds(List.of(firstId));
+		verify(imageRepository).deleteOrphanedByIds(List.of(nextId));
+		assertThat(service.cleanupOrphanedImages(Duration.ofHours(1), 1)).isEqualTo(1);
+		verify(imageRepository).deleteOrphanedByIds(List.of(firstId));
+	}
 
-			@Override
-			public String getThumbnailKey() {
-				return thumb;
-			}
-		};
+	@Test
+	void reportsATotalFailureAfterTryingEveryItemWithoutExposingStorageDetails() {
+		var image = projection(UUID.randomUUID());
+		when(imageRepository.findOrphanedBatch(FIXED_NOW, null, null, 2)).thenReturn(List.of(image));
+		doThrow(new StorageException("error with private key", null)).when(storage).deletePublicObjects(any());
+
+		assertThatThrownBy(() -> service.cleanupOrphanedImages(Duration.ofHours(1), 2))
+			.isInstanceOf(IllegalStateException.class).hasMessage("All orphan image purge attempts failed (1)");
+		verify(imageRepository, never()).deleteOrphanedByIds(any());
+	}
+
+	private static List<String> keys(UUID id) {
+		String prefix = "content/" + id + "/";
+		return List.of(prefix + "original.jpg", prefix + "display.jpg", prefix + "thumbnail.jpg");
+	}
+
+	private static OrphanedImageProjection projection(UUID id) {
+		List<String> keys = keys(id);
+		OrphanedImageProjection image = mock(OrphanedImageProjection.class);
+		when(image.getId()).thenReturn(id);
+		when(image.getUploadedAt()).thenReturn(FIXED_NOW);
+		when(image.getOriginalKey()).thenReturn(keys.get(0));
+		when(image.getDisplayKey()).thenReturn(keys.get(1));
+		when(image.getThumbnailKey()).thenReturn(keys.get(2));
+		return image;
 	}
 
 }
