@@ -57,7 +57,10 @@ class AccountDeletionFlowIntegrationTest {
 	@AfterEach
 	void cleanUp() {
 		FAIL.set(false);
-		reportIds.forEach(id -> sql.update("DELETE FROM reports WHERE id = ?", id));
+		reportIds.forEach(id -> {
+			sql.update("DELETE FROM notifications WHERE event_id = ?", id);
+			sql.update("DELETE FROM reports WHERE id = ?", id);
+		});
 		sql.execute("ALTER TABLE accounts DISABLE TRIGGER trg_accounts_guard");
 		try {
 			// Accounts that were deleted keep their audit row (actor FK), so only the untouched ones can go.
@@ -76,7 +79,8 @@ class AccountDeletionFlowIntegrationTest {
 	@Test
 	void deletingAnAccountClosesOpenReportsAndWritesExactlyOneAuditRow() {
 		UUID victim = createUser();
-		UUID report = insertReport(createUser(), victim);
+		UUID reporter = createUser();
+		UUID report = insertReport(reporter, victim);
 
 		deletionService.deleteOwnAccount(victim, PASSWORD);
 
@@ -86,6 +90,9 @@ class AccountDeletionFlowIntegrationTest {
 			.isEqualTo("RESOLVED");
 		assertThat(sql.queryForObject("select resolution_note from reports where id = ?", String.class, report))
 			.isEqualTo("Account đã bị xoá");
+		assertThat(sql.queryForMap("select * from notifications where related_id = ?", victim))
+			.containsEntry("event_id", report).containsEntry("recipient_id", reporter).containsEntry("actor_id", null)
+			.containsEntry("type", "REPORT_RESOLVED").containsEntry("related_type", "ACCOUNT");
 		assertThat(sql.queryForObject("select count(*) from audit_logs where target_id = ?", Integer.class, victim))
 			.isEqualTo(1);
 		assertThat(sql.queryForMap("select actor_id, action, target_type from audit_logs where target_id = ?", victim))
@@ -107,6 +114,8 @@ class AccountDeletionFlowIntegrationTest {
 			.isEqualTo("ACTIVE");
 		assertThat(sql.queryForObject("select status from reports where id = ?", String.class, report))
 			.isEqualTo("PENDING");
+		assertThat(sql.queryForObject("select count(*) from notifications where related_id = ?", Integer.class, victim))
+			.isZero();
 		assertThat(sql.queryForObject("select count(*) from audit_logs where target_id = ?", Integer.class, victim))
 			.isZero();
 	}

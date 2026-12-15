@@ -11,6 +11,8 @@ import java.util.UUID;
 
 import com.mediq.content.ImageRepository;
 import com.mediq.content.entity.Image;
+import com.mediq.notification.NotificationService.NotificationRelatedType;
+import com.mediq.notification.NotificationService.NotificationType;
 import com.mediq.notification.entity.Notification;
 import com.mediq.social.BookmarkRepository;
 import com.mediq.social.CommentRepository;
@@ -331,8 +333,8 @@ class MediaSocialRepositoryTest {
 		UUID articleId = insertArticle(recipientId);
 		UUID eventId = UUID.randomUUID();
 		Notification notification = new Notification(recipientId, actorId, eventId,
-				Notification.Type.COMMENT_ON_ARTICLE, "Article reply", "A reader commented",
-				Notification.RelatedType.ARTICLE, articleId);
+				NotificationType.COMMENT_ON_ARTICLE, "Article reply", "A reader commented",
+				NotificationRelatedType.ARTICLE, articleId);
 		entityManager.persist(notification);
 		entityManager.flush();
 		assertThat(notification.getId()).isNotNull();
@@ -342,9 +344,9 @@ class MediaSocialRepositoryTest {
 		assertThat(stored.getRecipientId()).isEqualTo(recipientId);
 		assertThat(stored.getActorId()).isEqualTo(actorId);
 		assertThat(stored.getEventId()).isEqualTo(eventId);
-		assertThat(stored.getType()).isEqualTo(Notification.Type.COMMENT_ON_ARTICLE);
+		assertThat(stored.getType()).isEqualTo(NotificationType.COMMENT_ON_ARTICLE);
 		assertThat(stored.getRelatedId()).isEqualTo(articleId);
-		assertThat(stored.getRelatedType()).isEqualTo(Notification.RelatedType.ARTICLE);
+		assertThat(stored.getRelatedType()).isEqualTo(NotificationRelatedType.ARTICLE);
 		assertThat(stored.getStatus()).isEqualTo(Notification.Status.UNREAD);
 		assertThat(stored.getCreatedAt()).isNotNull();
 		assertThat(stored.getReadAt()).isNull();

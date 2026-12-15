@@ -11,6 +11,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import java.util.List;
 import java.util.UUID;
 
 import ch.qos.logback.classic.Level;
@@ -21,6 +22,11 @@ import com.mediq.audit.AuditLogService;
 import com.mediq.content.ContentDeletedEvent;
 import com.mediq.content.entity.DeleteReason;
 import com.mediq.content.entity.Revision;
+import com.mediq.notification.NotificationService;
+import com.mediq.notification.NotificationService.NotificationRelatedType;
+import com.mediq.notification.ReportsResolvedByDeletion;
+import com.mediq.notification.ReportsResolvedByDeletion.ResolvedReport;
+import com.mediq.notification.internal.NotificationServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +39,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -50,7 +57,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 /**
  * The rollback rules for reports closed by a content deletion (decision of the moderation owner on PR #47):
  * closing the reports and the audit rows share the delete transaction, so a failure there undoes the deletion; the
- * notifications are written after the commit in a transaction of their own, so a failure there is logged and the
+ * notifications are written after the commit in separate transactions, so a failure there is logged and the
  * deletion stands.
  *
  * <p>The AFTER_COMMIT listener only fires on a real commit, so these tests do not run inside the usual rolled-back
@@ -59,13 +66,13 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
-@Import({ ContentDeletionReportListener.class, ContentReportNotificationListener.class,
-		ContentReportNotificationWriter.class, ContentDeletionReportListenerIntegrationTest.Config.class })
+@Import({ ContentDeletionReportListener.class, ContentDeletionReportListenerIntegrationTest.Config.class })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Testcontainers
 class ContentDeletionReportListenerIntegrationTest {
 
 	@TestConfiguration
+	@ComponentScan(basePackageClasses = NotificationService.class)
 	static class Config {
 
 		@Bean
@@ -103,7 +110,7 @@ class ContentDeletionReportListenerIntegrationTest {
 
 	@BeforeEach
 	void captureLogs() {
-		notificationLogger = (Logger) LoggerFactory.getLogger(ContentReportNotificationListener.class);
+		notificationLogger = (Logger) LoggerFactory.getLogger(NotificationServiceImpl.class);
 		logs.start();
 		notificationLogger.addAppender(logs);
 	}
@@ -139,6 +146,88 @@ class ContentDeletionReportListenerIntegrationTest {
 				""", Integer.class, owner)).isEqualTo(1);
 		verify(auditLog, times(2)).record(isNull(), eq("REPORT_RESOLVED"), eq("REPORT"),
 				any(UUID.class));
+		assertThat(logs.list).noneMatch(event -> event.getLevel() == Level.ERROR);
+	}
+
+	@Test
+	void adminRemovalOfAQuestionAndItsCommentsNotifiesEachPartyAfterCommitAndSurvivesReplay() {
+		UUID questionOwner = insertAccount();
+		UUID commentOwner = insertAccount();
+		UUID questionReporter = insertAccount();
+		UUID commentReporter = insertAccount();
+		UUID question = insertQuestion(questionOwner);
+		UUID comment = UUID.randomUUID();
+		UUID questionReport = UUID.randomUUID();
+		UUID commentReport = UUID.randomUUID();
+
+		var root = ReportsResolvedByDeletion.adminRemoved(NotificationRelatedType.QUESTION, question, questionOwner,
+				List.of(new ResolvedReport(questionReport, questionReporter)));
+		var cascaded = ReportsResolvedByDeletion.adminRemoved(NotificationRelatedType.COMMENT, comment, commentOwner,
+				List.of(new ResolvedReport(commentReport, commentReporter)));
+		var tx = new TransactionTemplate(transactionManager);
+		tx.executeWithoutResult(status -> {
+			events.publishEvent(root);
+			events.publishEvent(cascaded);
+			assertThat(sql.queryForObject("select count(*) from notifications where related_id in (?, ?)",
+					Integer.class, question, comment)).isZero();
+		});
+
+		assertAdminRemovalNotices(root, questionReport, questionReporter);
+		assertAdminRemovalNotices(cascaded, commentReport, commentReporter);
+		String delivered = "select id, status, read_at from notifications where related_id in (?, ?) order by id";
+		sql.update("update notifications set status = 'READ', read_at = now() where event_id = ?", commentReport);
+		var beforeReplay = sql.queryForList(delivered, question, comment);
+		tx.executeWithoutResult(status -> {
+			events.publishEvent(root);
+			events.publishEvent(cascaded);
+		});
+		assertThat(sql.queryForList(delivered, question, comment)).isEqualTo(beforeReplay);
+	}
+
+	private void assertAdminRemovalNotices(ReportsResolvedByDeletion event, UUID reportId, UUID reporter) {
+		var rows = sql.queryForList("""
+				select type, recipient_id, event_id, actor_id, related_type, status, read_at, title, summary
+				from notifications where related_id = ? order by type
+				""", event.targetId());
+		assertThat(rows).hasSize(2);
+		assertThat(rows.getFirst()).containsEntry("type", "REPORT_AGAINST_YOU_RESOLVED")
+			.containsEntry("recipient_id", event.ownerId()).containsEntry("event_id", event.targetId())
+			.containsEntry("actor_id", null);
+		assertThat(rows.getLast()).containsEntry("type", "REPORT_RESOLVED")
+			.containsEntry("recipient_id", reporter).containsEntry("event_id", reportId);
+		assertThat(rows).allSatisfy(row -> {
+			assertThat(row).containsEntry("related_type", event.targetType().name())
+				.containsEntry("status", "UNREAD").containsEntry("read_at", null);
+			assertThat(row.get("title") + " " + row.get("summary")).containsIgnoringCase("quản trị")
+				.doesNotContain("chủ sở hữu", "Synthetic user", reporter.toString());
+		});
+	}
+
+	@Test
+	void preservesReadNotificationsWrittenWithThePr47Ids() {
+		UUID owner = insertAccount();
+		UUID reporter = insertAccount();
+		UUID question = insertQuestion(owner);
+		insertReport(reporter, question, "PENDING");
+
+		// Reproduce both records the PR #47 writer would have delivered for the same deletion.
+		sql.update("""
+				insert into notifications (event_id, recipient_id, type, title, summary, related_type, related_id)
+				select id, reporter_id, 'REPORT_RESOLVED', 'Report', 'Closed', 'QUESTION', target_id
+				from reports where target_id = ?
+				""", question);
+		sql.update("""
+				insert into notifications (event_id, recipient_id, type, title, summary, related_type, related_id)
+				values (?, ?, 'REPORT_AGAINST_YOU_RESOLVED', 'Report', 'Closed', 'QUESTION', ?)
+				""", question, owner, question);
+		sql.update("update notifications set status = 'READ', read_at = now() where related_id = ?", question);
+		String delivered = "select id, recipient_id, status, read_at from notifications where related_id = ? order by id";
+		var before = sql.queryForList(delivered, question);
+		assertThat(before).hasSize(2);
+
+		deleteQuestionAs(owner, question);
+
+		assertThat(sql.queryForList(delivered, question)).isEqualTo(before);
 		assertThat(logs.list).noneMatch(event -> event.getLevel() == Level.ERROR);
 	}
 
@@ -196,7 +285,8 @@ class ContentDeletionReportListenerIntegrationTest {
 
 		publishInTransaction(new ContentDeletedEvent(Revision.ContentType.ARTICLE, UUID.randomUUID(), owner,
 				DeleteReason.USER_DELETED));
-		assertThat(sql.queryForObject("select count(*) from notifications", Integer.class)).isZero();
+		assertThat(sql.queryForObject("select count(*) from notifications where related_id = ?", Integer.class,
+				questionId)).isZero();
 		verifyNoInteractions(auditLog);
 	}
 
@@ -206,9 +296,8 @@ class ContentDeletionReportListenerIntegrationTest {
 		UUID reporter = insertAccount();
 		UUID questionId = insertQuestion(realOwner);
 		insertReport(reporter, questionId, "PENDING");
-		// The owner row of the notification points at an account that does not exist, so the second insert of the
-		// notification batch breaks the foreign key. The first insert (the reporter) must not survive either.
-		UUID unknownOwner = UUID.randomUUID();
+		// The owner delivery fails its FK. The reporter's independent delivery must still commit.
+		UUID unknownOwner = new UUID(-1L, -1L);
 
 		deleteQuestionAs(unknownOwner, questionId);
 
@@ -217,12 +306,12 @@ class ContentDeletionReportListenerIntegrationTest {
 		assertThat(sql.queryForObject("select status from reports where target_id = ?", String.class, questionId))
 			.isEqualTo("RESOLVED");
 		verify(auditLog).record(isNull(), eq("REPORT_RESOLVED"), eq("REPORT"), any(UUID.class));
-		assertThat(sql.queryForObject("select count(*) from notifications where related_id = ?", Integer.class,
-				questionId)).isZero();
+		assertThat(sql.queryForList("select recipient_id from notifications where related_id = ?", UUID.class,
+				questionId)).containsExactly(reporter);
 		assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.ERROR).hasSize(1).first().satisfies(event -> {
 			assertThat(event.getFormattedMessage()).contains(questionId.toString());
-			// The stack trace stays, so a database failure can be debugged.
-			assertThat(event.getThrowableProxy()).isNotNull();
+			// Database exceptions can include the failed row and must not be written to the log.
+			assertThat(event.getThrowableProxy()).isNull();
 			// Ids only: the report reason and the question text never reach the log.
 			assertThat(event.getFormattedMessage()).doesNotContain("Nội dung sai sự thật").doesNotContain("Đau bụng");
 		});

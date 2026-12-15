@@ -8,6 +8,8 @@ import com.mediq.content.ContentDeletedEvent;
 import com.mediq.content.entity.DeleteReason;
 import com.mediq.moderation.ReportRepository;
 import com.mediq.moderation.entity.Report;
+import com.mediq.notification.NotificationService.NotificationRelatedType;
+import com.mediq.notification.ReportsResolvedByDeletion;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
@@ -18,9 +20,7 @@ import org.springframework.stereotype.Component;
  * STD-02, STD-06). It runs inside the delete transaction, so closing the reports and the audit rows commit or roll
  * back together with the deletion: if either fails, the content is not deleted.
  *
- * <p>Telling the people involved is not part of that transaction. This listener only publishes a
- * {@link ContentReportsResolvedEvent}; {@link ContentReportNotificationListener} sends the notifications after the
- * commit, in a transaction of its own (decision of the moderation owner on PR #47).
+ * <p>The notification module delivers {@link ReportsResolvedByDeletion} after commit (PR #47).
  */
 @Component
 class ContentDeletionReportListener {
@@ -45,7 +45,7 @@ class ContentDeletionReportListener {
 			return;
 		}
 		Report.TargetType targetType = Report.TargetType.valueOf(event.contentType().name());
-		List<Report> open = reports.lockOpenAgainstContent(targetType, event.contentId());
+		List<Report> open = reports.lockOpenAgainstTarget(targetType, event.contentId());
 		if (open.isEmpty()) {
 			return;
 		}
@@ -54,10 +54,9 @@ class ContentDeletionReportListener {
 		for (Report report : open) {
 			auditLog.record(null, "REPORT_RESOLVED", "REPORT", report.getId());
 		}
-		events.publishEvent(new ContentReportsResolvedEvent(event.contentType(), event.contentId(), event.actorId(),
-				open.stream()
-					.map(report -> new ContentReportsResolvedEvent.ResolvedReport(report.getId(),
-							report.getReporterId()))
+		events.publishEvent(new ReportsResolvedByDeletion(NotificationRelatedType.valueOf(targetType.name()),
+				event.contentId(), event.actorId(), open.stream()
+					.map(report -> new ReportsResolvedByDeletion.ResolvedReport(report.getId(), report.getReporterId()))
 					.toList()));
 	}
 

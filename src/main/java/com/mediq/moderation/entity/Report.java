@@ -1,5 +1,7 @@
 package com.mediq.moderation.entity;
 
+import com.mediq.notification.NotificationService.NotificationRelatedType;
+import com.mediq.notification.ReportChangedEvent;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -7,10 +9,12 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import org.hibernate.generator.EventType;
+import org.springframework.data.domain.DomainEvents;
 
 /**
  * Maps {@code reports}. Only what the account-deletion flow needs is exposed for now; the moderation module adds its
@@ -69,6 +73,16 @@ public class Report {
 		this.targetType = targetType;
 		this.targetId = targetId;
 		this.reason = reason;
+	}
+
+	/** Spring Data publishes after save, when PostgreSQL has assigned the report id and initial status. */
+	@DomainEvents
+	List<ReportChangedEvent> creationEvents() {
+		if (status != Status.PENDING) {
+			return List.of();
+		}
+		return List.of(new ReportChangedEvent(ReportChangedEvent.Change.CREATED, id, null, null, reporterId, null,
+				NotificationRelatedType.valueOf(targetType.name()), targetId));
 	}
 
 	/** Transitions from {@code PENDING} to {@code REVIEWING} (API-ADM-04, UC-ADM-003). */

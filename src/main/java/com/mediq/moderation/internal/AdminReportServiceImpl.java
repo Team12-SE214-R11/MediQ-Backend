@@ -25,12 +25,11 @@ import com.mediq.moderation.dto.ReportedImagesResponse;
 import com.mediq.moderation.entity.Report;
 import com.mediq.moderation.entity.Report.Status;
 import com.mediq.moderation.entity.Report.TargetType;
-import com.mediq.notification.NotificationService;
-import com.mediq.notification.NotificationService.NotificationRelatedType;
-import com.mediq.notification.NotificationService.NotificationType;
+import com.mediq.notification.ReportChangedEvent;
+import com.mediq.notification.ReportChangedEvent.Change;
 import com.mediq.social.CommentModerationService;
 import com.mediq.social.CommentModerationService.CommentView;
-import com.mediq.user.UserAccountService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -44,25 +43,23 @@ import org.springframework.transaction.annotation.Transactional;
 public class AdminReportServiceImpl implements AdminReportService {
 
 	private final ReportRepository reportRepository;
-	private final UserAccountService userAccountService;
 	private final ContentModerationService contentModerationService;
 	private final CommentModerationService commentModerationService;
 	private final AuditLogService auditLogService;
-	private final NotificationService notificationService;
+	private final ApplicationEventPublisher events;
 	private final ReportMapper reportMapper;
 	private final Clock clock;
 
 	/** Creates the admin report moderation service. */
-	public AdminReportServiceImpl(ReportRepository reportRepository, UserAccountService userAccountService,
+	public AdminReportServiceImpl(ReportRepository reportRepository,
 			ContentModerationService contentModerationService, CommentModerationService commentModerationService,
-			AuditLogService auditLogService, NotificationService notificationService, ReportMapper reportMapper,
+			AuditLogService auditLogService, ApplicationEventPublisher events, ReportMapper reportMapper,
 			Clock clock) {
 		this.reportRepository = reportRepository;
-		this.userAccountService = userAccountService;
 		this.contentModerationService = contentModerationService;
 		this.commentModerationService = commentModerationService;
 		this.auditLogService = auditLogService;
-		this.notificationService = notificationService;
+		this.events = events;
 		this.reportMapper = reportMapper;
 		this.clock = clock;
 	}
@@ -143,18 +140,8 @@ public class AdminReportServiceImpl implements AdminReportService {
 		recordTransitionAudit(adminId, saved.getId(), ReportMapper.ACTION_RESOLVED, Status.REVIEWING, Status.RESOLVED,
 				ipAddress);
 
-		// Each transition gets its own eventId so REOPEN -> RESOLVE/REJECT cycles do not collide on uq_notifications.
-		UUID eventId = UUID.randomUUID();
-		notifyIfAccountPresent(saved.getReporterId(), adminId, eventId, NotificationType.REPORT_RESOLVED,
-				"Báo cáo đã được xử lý", "Báo cáo vi phạm bạn gửi đã được quản trị viên xử lý.",
-				ReportMapper.toRelatedType(saved.getTargetType()), saved.getTargetId());
-
-		Optional<UUID> reportedAccountId = resolveTargetOwnerForNotification(saved.getTargetType(),
-				saved.getTargetId());
-		reportedAccountId.ifPresent(recipientId -> notifyIfAccountPresent(recipientId, adminId, eventId,
-				NotificationType.REPORT_AGAINST_YOU_RESOLVED, "Thông báo xử lý vi phạm",
-				"Một báo cáo liên quan đến nội dung hoặc tài khoản của bạn đã được quản trị viên xử lý.",
-				ReportMapper.toRelatedType(saved.getTargetType()), saved.getTargetId()));
+		UUID ownerId = resolveTargetOwnerForNotification(saved.getTargetType(), saved.getTargetId()).orElse(null);
+		publishDecision(saved, Change.RESOLVED, null, ownerId);
 
 		return ReportMapper.toTransitionResponse(saved, now);
 	}
@@ -167,13 +154,10 @@ public class AdminReportServiceImpl implements AdminReportService {
 		Instant now = clock.instant();
 		report.reject(adminId, now);
 		Report saved = reportRepository.saveAndFlush(report);
-		recordTransitionAudit(adminId, saved.getId(), ReportMapper.ACTION_REJECTED, Status.REVIEWING, Status.REJECTED,
-				ipAddress);
+		UUID auditId = recordTransitionAudit(adminId, saved.getId(), ReportMapper.ACTION_REJECTED, Status.REVIEWING,
+				Status.REJECTED, ipAddress);
 
-		UUID eventId = UUID.randomUUID();
-		notifyIfAccountPresent(saved.getReporterId(), adminId, eventId, NotificationType.REPORT_REJECTED,
-				"Báo cáo bị từ chối", "Báo cáo vi phạm bạn gửi không đủ cơ sở để xử lý.",
-				ReportMapper.toRelatedType(saved.getTargetType()), saved.getTargetId());
+		publishDecision(saved, Change.REJECTED, auditId, null);
 
 		return ReportMapper.toTransitionResponse(saved, now);
 	}
@@ -186,37 +170,31 @@ public class AdminReportServiceImpl implements AdminReportService {
 		Instant now = clock.instant();
 		report.reopen(adminId, now);
 		Report saved = reportRepository.saveAndFlush(report);
-		recordTransitionAudit(adminId, saved.getId(), ReportMapper.ACTION_REOPENED, Status.REJECTED, Status.REVIEWING,
-				ipAddress);
+		UUID auditId = recordTransitionAudit(adminId, saved.getId(), ReportMapper.ACTION_REOPENED, Status.REJECTED,
+				Status.REVIEWING, ipAddress);
 
-		UUID eventId = UUID.randomUUID();
-		notifyIfAccountPresent(saved.getReporterId(), adminId, eventId, NotificationType.REPORT_REOPENED,
-				"Báo cáo được xem xét lại", "Báo cáo vi phạm bạn gửi đã được quản trị viên mở lại để xem xét.",
-				ReportMapper.toRelatedType(saved.getTargetType()), saved.getTargetId());
+		publishDecision(saved, Change.REOPENED, auditId, null);
 
 		return ReportMapper.toTransitionResponse(saved, now);
 	}
 
 	private Report requireReportInStatus(UUID reportId, Status expected) {
-		Report report = reportRepository.findById(reportId).orElseThrow(AppException::notFound);
+		Report report = reportRepository.lockById(reportId).orElseThrow(AppException::notFound);
 		if (report.getStatus() != expected) {
 			throw new AppException(ModerationErrorCode.INVALID_REPORT_STATE);
 		}
 		return report;
 	}
 
-	private void recordTransitionAudit(UUID adminId, UUID reportId, String action, Status fromStatus, Status toStatus,
+	private UUID recordTransitionAudit(UUID adminId, UUID reportId, String action, Status fromStatus, Status toStatus,
 			String ipAddress) {
-		auditLogService.record(adminId, action, ReportMapper.TARGET_TYPE_REPORT, reportId,
+		return auditLogService.record(adminId, action, ReportMapper.TARGET_TYPE_REPORT, reportId,
 				Map.of("fromStatus", fromStatus.name(), "toStatus", toStatus.name()), ipAddress);
 	}
 
-	private void notifyIfAccountPresent(UUID recipientId, UUID actorId, UUID eventId, NotificationType type,
-			String title, String summary, NotificationRelatedType relatedType, UUID relatedId) {
-		if (userAccountService.findActiveOrSuspendedById(recipientId).isEmpty()) {
-			return;
-		}
-		notificationService.send(recipientId, actorId, eventId, type, title, summary, relatedType, relatedId);
+	private void publishDecision(Report report, Change change, UUID auditId, UUID ownerId) {
+		events.publishEvent(new ReportChangedEvent(change, report.getId(), auditId, report.getHandledBy(),
+				report.getReporterId(), ownerId, ReportMapper.toRelatedType(report.getTargetType()), report.getTargetId()));
 	}
 
 	private Optional<UUID> resolveTargetOwnerForNotification(TargetType targetType, UUID targetId) {

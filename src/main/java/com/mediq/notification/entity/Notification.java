@@ -1,5 +1,7 @@
 package com.mediq.notification.entity;
 
+import com.mediq.notification.NotificationService.NotificationRelatedType;
+import com.mediq.notification.NotificationService.NotificationType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -33,7 +35,7 @@ public class Notification {
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = "type", nullable = false, length = 32)
-	private Type type;
+	private NotificationType type;
 
 	@Column(name = "title", nullable = false, length = 200)
 	private String title;
@@ -43,7 +45,7 @@ public class Notification {
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = "related_type", length = 50)
-	private RelatedType relatedType;
+	private NotificationRelatedType relatedType;
 
 	@Column(name = "related_id")
 	private UUID relatedId;
@@ -62,8 +64,8 @@ public class Notification {
 	protected Notification() {
 	}
 
-	public Notification(UUID recipientId, UUID actorId, UUID eventId, Type type, String title, String summary,
-			RelatedType relatedType, UUID relatedId) {
+	public Notification(UUID recipientId, UUID actorId, UUID eventId, NotificationType type, String title, String summary,
+			NotificationRelatedType relatedType, UUID relatedId) {
 		this.recipientId = recipientId;
 		this.actorId = actorId;
 		this.eventId = eventId;
@@ -101,7 +103,7 @@ public class Notification {
 		return eventId;
 	}
 
-	public Type getType() {
+	public NotificationType getType() {
 		return type;
 	}
 
@@ -113,7 +115,7 @@ public class Notification {
 		return summary;
 	}
 
-	public RelatedType getRelatedType() {
+	public NotificationRelatedType getRelatedType() {
 		return relatedType;
 	}
 
@@ -131,28 +133,6 @@ public class Notification {
 
 	public Instant getReadAt() {
 		return readAt;
-	}
-
-	public enum Type {
-		COMMENT_ON_QUESTION,
-		COMMENT_ON_ARTICLE,
-		REPLY_TO_COMMENT,
-		VERIFICATION_APPROVED,
-		VERIFICATION_REJECTED,
-		VERIFICATION_REVOKED,
-		REPORT_CREATED,
-		REPORT_RESOLVED,
-		REPORT_REJECTED,
-		REPORT_REOPENED,
-		REPORT_AGAINST_YOU_RESOLVED
-	}
-
-	public enum RelatedType {
-		QUESTION,
-		ARTICLE,
-		COMMENT,
-		DOCTOR_VERIFICATION,
-		ACCOUNT
 	}
 
 	public enum Status {
