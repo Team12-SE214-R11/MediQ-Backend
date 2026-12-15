@@ -18,8 +18,7 @@ import org.hibernate.annotations.Generated;
 
 /**
  * One doctor verification request ({@code doctor_verifications}). A submission is write-once: the professional fields
- * and the evidence are never edited, a new request is made instead (BR-31). Status changes by an Admin belong to the
- * review workflow and are not modelled here yet.
+ * and the evidence are never edited, a new request is made instead (BR-31).
  */
 @Entity
 @Table(name = "doctor_verifications")
@@ -76,7 +75,7 @@ public class DoctorVerification {
 	@Column(name = "decided_at")
 	private Instant decidedAt;
 
-	@Column(name = "license_files_purge_at")
+	@Column(name = "license_files_purge_at", insertable = false, updatable = false)
 	private Instant licenseFilesPurgeAt;
 
 	@Column(name = "license_files_purge_started_at")
@@ -101,6 +100,27 @@ public class DoctorVerification {
 		this.practiceStartYear = practiceStartYear;
 		this.consentedAt = Objects.requireNonNull(consentedAt, "consentedAt");
 		this.consentVersion = Objects.requireNonNull(consentVersion, "consentVersion");
+	}
+
+	public void approve(Instant now) {
+		status = VerificationStatus.APPROVED;
+		decidedAt = now;
+	}
+
+	public void reject(Instant now, String reason) {
+		status = VerificationStatus.REJECTED;
+		decidedAt = now;
+		rejectionReason = reason;
+	}
+
+	public void revoke(Instant now, String reason) {
+		status = VerificationStatus.REVOKED;
+		decidedAt = now;
+		revocationReason = reason;
+	}
+
+	public void cancel() {
+		status = VerificationStatus.CANCELLED;
 	}
 
 	public UUID getId() {

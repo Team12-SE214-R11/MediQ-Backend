@@ -264,6 +264,13 @@ public class Account {
 		return passwordHash;
 	}
 
+	public void setDoctorVerification(boolean verified) {
+		if (role == Role.ADMIN) {
+			throw new IllegalStateException("An administrator cannot apply for doctor verification");
+		}
+		role = verified ? Role.VERIFIED_DOCTOR : Role.NORMAL_USER;
+	}
+
 	public Role getRole() {
 		return role;
 	}

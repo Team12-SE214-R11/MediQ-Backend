@@ -126,6 +126,14 @@ public class UserAccountServiceImpl implements UserAccountService {
 		return accountRepository.findForUpdateByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toAuthView);
 	}
 
+	@Override
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void setDoctorVerification(UUID accountId, boolean verified) {
+		Account account = accountRepository.findForUpdateByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(AppException::notFound);
+		account.setDoctorVerification(verified);
+	}
+
 	/** Loads full authentication credentials and lockout state by normalized email. */
 	@Override
 	@Transactional(readOnly = true)

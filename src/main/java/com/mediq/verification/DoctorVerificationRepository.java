@@ -6,9 +6,23 @@ import java.util.UUID;
 
 import com.mediq.verification.entity.DoctorVerification;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface DoctorVerificationRepository extends JpaRepository<DoctorVerification, UUID> {
+
+	@Query("select v.accountId from DoctorVerification v where v.id = :id")
+	Optional<UUID> findApplicantId(@Param("id") UUID id);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	Optional<DoctorVerification> findForUpdateById(UUID id);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	Optional<DoctorVerification> findByAccountIdAndTypeAndStatus(UUID accountId, VerificationType type,
+			VerificationStatus status);
 
 	boolean existsByAccountId(UUID accountId);
 
