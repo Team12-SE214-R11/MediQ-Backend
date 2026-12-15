@@ -350,6 +350,20 @@ class CommentIntegrationTest {
 				Long.class, parent)).isZero();
 		assertThat(sql.queryForObject("select count(*) from notifications where event_id = ?", Long.class, cascaded))
 			.isZero();
+
+		String inbox = "/api/v1/notifications";
+		var ownerInbox = mvc.perform(get(inbox).with(as(owner, Role.NORMAL_USER)))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+			.andExpect(jsonPath("$.items[0].type").value("REPORT_AGAINST_YOU_RESOLVED"))
+			.andExpect(jsonPath("$.items[0].target.targetId").value(parent.toString()))
+			.andExpect(jsonPath("$.items[0].target.rootId").value(question.toString()))
+			.andExpect(jsonPath("$.items[0].target.contentAvailable").value(false))
+			.andReturn().getResponse().getContentAsString();
+		assertThat(ownerInbox).doesNotContain(reporter.toString(), otherReporter.toString(), "Example reason");
+		mvc.perform(get(inbox).with(as(reporter, Role.NORMAL_USER)))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+			.andExpect(jsonPath("$.items[0].type").value("REPORT_RESOLVED"))
+			.andExpect(jsonPath("$.items[0].target.contentAvailable").value(false));
 	}
 
 	@Test

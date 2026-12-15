@@ -4,8 +4,18 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.UUID;
 
+import com.mediq.common.api.AppException;
+import com.mediq.common.api.Cursor;
+import com.mediq.common.api.CursorPaginationResponse;
+import com.mediq.common.api.CursorQuery;
 import com.mediq.notification.NotificationService;
 import com.mediq.notification.ReportsResolvedByDeletion;
+import com.mediq.notification.dto.MarkAllReadResponse;
+import com.mediq.notification.dto.MarkReadResponse;
+import com.mediq.notification.dto.NotificationItem;
+import com.mediq.notification.dto.UnreadCountResponse;
+import com.mediq.notification.entity.Notification.Status;
+import com.mediq.notification.internal.NotificationInboxRepository.Entry;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -15,9 +25,57 @@ import org.springframework.transaction.annotation.Transactional;
 public class NotificationServiceImpl implements NotificationService {
 
 	private final NotificationWriteRepository notifications;
+	private final NotificationInboxRepository inbox;
 
-	NotificationServiceImpl(NotificationWriteRepository notifications) {
+	NotificationServiceImpl(NotificationWriteRepository notifications, NotificationInboxRepository inbox) {
 		this.notifications = notifications;
+		this.inbox = inbox;
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public CursorPaginationResponse<NotificationItem> listNotifications(UUID recipientId, Filter status, CursorQuery query) {
+		var entries = inbox.page(recipientId, status, query.after(), query.fetchSize());
+		return CursorPaginationResponse.of(entries, query, NotificationServiceImpl::toItem,
+				entry -> new Cursor(entry.createdAt(), entry.id()));
+	}
+
+	// Resolve the current display name (including the anonymised name after deletion) only for social events.
+	private static NotificationItem toItem(Entry entry) {
+		String summary = entry.summary();
+		if (entry.actorName() != null) {
+			summary = switch (entry.type()) {
+				case COMMENT_ON_QUESTION -> entry.actorName() + " đã bình luận trên câu hỏi của bạn.";
+				case COMMENT_ON_ARTICLE -> entry.actorName() + " đã bình luận trên bài viết của bạn.";
+				case REPLY_TO_COMMENT -> entry.actorName() + " đã trả lời bình luận của bạn.";
+				default -> entry.summary();
+			};
+		}
+		return new NotificationItem(entry.id(), entry.type(), entry.title(), summary, entry.status(), entry.target(),
+				entry.createdAt(), entry.readAt());
+	}
+
+	@Override
+	// A single indexed SELECT is atomic. Polling only needs to join a transaction if its caller has one.
+	@Transactional(readOnly = true, propagation = Propagation.SUPPORTS)
+	public UnreadCountResponse getUnreadCount(UUID recipientId) {
+		return new UnreadCountResponse(inbox.countUnread(recipientId));
+	}
+
+	@Override
+	@Transactional
+	public MarkReadResponse markRead(UUID recipientId, UUID notificationId) {
+		// A separate SELECT sees the first timestamp even if a concurrent read won the UPDATE (READ COMMITTED).
+		var readAt = inbox.markRead(recipientId, notificationId)
+			.or(() -> inbox.findReadAt(recipientId, notificationId))
+			.orElseThrow(AppException::notFound);
+		return new MarkReadResponse(notificationId, Status.READ, readAt);
+	}
+
+	@Override
+	@Transactional
+	public MarkAllReadResponse markAllRead(UUID recipientId) {
+		return inbox.markAllRead(recipientId);
 	}
 
 	@Override
@@ -39,17 +97,24 @@ public class NotificationServiceImpl implements NotificationService {
 		}
 
 		boolean account = event.targetType() == NotificationRelatedType.ACCOUNT;
+		String reporterSummary = switch (event.cause()) {
+			case OWNER_DELETED -> account ? "Tài khoản bạn báo cáo đã được xoá."
+					: "Nội dung bạn báo cáo đã được chủ sở hữu xoá.";
+			case ADMIN_REMOVED -> "Nội dung bạn báo cáo đã được quản trị viên gỡ.";
+		};
 		var deliveries = new ArrayList<Delivery>();
 		for (var report : event.reports()) {
 			deliveries.add(new Delivery(report.reporterId(), report.reportId(), NotificationType.REPORT_RESOLVED,
-					"Báo cáo của bạn đã được xử lý", account ? "Tài khoản bạn báo cáo đã được xoá."
-							: "Nội dung bạn báo cáo đã được chủ sở hữu xoá."));
+					"Báo cáo của bạn đã được xử lý", reporterSummary));
 		}
 		// UC-ADM-004: only one notice for the owner, even when several reporters are involved.
 		if (!account && !event.reports().isEmpty()) {
+			String ownerSummary = switch (event.cause()) {
+				case OWNER_DELETED -> "Nội dung của bạn từng bị báo cáo và đã được xoá, nên báo cáo được đóng lại.";
+				case ADMIN_REMOVED -> "Quản trị viên đã gỡ nội dung của bạn và đóng báo cáo liên quan.";
+			};
 			deliveries.add(new Delivery(event.ownerId(), event.targetId(), NotificationType.REPORT_AGAINST_YOU_RESOLVED,
-					"Báo cáo về nội dung của bạn đã được xử lý",
-					"Nội dung của bạn từng bị báo cáo và đã được xoá, nên báo cáo được đóng lại."));
+					"Báo cáo về nội dung của bạn đã được xử lý", ownerSummary));
 		}
 		// Each insert locks its recipient. Use PostgreSQL's unsigned UUID order across concurrent batches.
 		deliveries.sort(Comparator.comparing(delivery -> delivery.recipientId().toString()));

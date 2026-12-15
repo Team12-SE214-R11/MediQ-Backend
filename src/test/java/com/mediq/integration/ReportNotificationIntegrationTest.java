@@ -47,26 +47,33 @@ class ReportNotificationIntegrationTest {
 		UUID owner = account();
 		UUID reporter = account();
 		UUID admin = admin();
-		var first = decision(Change.REJECTED, admin, reporter, owner);
-		events.publishEvent(first);
-		sql.update("update notifications set status = 'READ', read_at = now() where event_id = ?", first.eventId());
-		events.publishEvent(first);
-		events.publishEvent(decision(Change.REOPENED, admin, reporter, owner));
-		events.publishEvent(decision(Change.REJECTED, admin, reporter, owner));
+		UUID report = UUID.randomUUID();
+		UUID first = audit(report, admin, Change.REJECTED);
+		events.publishEvent(decision(Change.REJECTED, report, first, admin, reporter, owner));
+		sql.update("update notifications set status = 'READ', read_at = now() where event_id = ?", first);
+		events.publishEvent(decision(Change.REJECTED, report, first, admin, reporter, owner));
+
+		UUID reopen = audit(report, admin, Change.REOPENED);
+		events.publishEvent(decision(Change.REOPENED, report, reopen, admin, reporter, owner));
+		events.publishEvent(decision(Change.REOPENED, report, reopen, admin, reporter, owner));
+		UUID second = audit(report, admin, Change.REJECTED);
+		events.publishEvent(decision(Change.REJECTED, report, second, admin, reporter, owner));
+		assertThat(sql.queryForList("select event_id from notifications where related_id = ?", UUID.class, owner))
+			.containsExactlyInAnyOrder(first, reopen, second);
 
 		assertThat(sql.queryForList("select type from notifications where related_id = ?", String.class, owner))
 			.containsExactlyInAnyOrder("REPORT_REJECTED", "REPORT_REOPENED", "REPORT_REJECTED");
 		assertThat(sql.queryForList("select distinct recipient_id from notifications where related_id = ?",
 				UUID.class, owner)).containsExactly(reporter);
 		assertThat(sql.queryForObject("select status from notifications where event_id = ?", String.class,
-				first.eventId())).isEqualTo("READ");
+				first)).isEqualTo("READ");
 	}
 
 	@Test
 	void missingTargetOwnerDoesNotSuppressTheReportersResult() {
 		UUID reporter = account();
 		UUID eventId = UUID.randomUUID();
-		events.publishEvent(new ReportChangedEvent(Change.RESOLVED, eventId, admin(), reporter, null,
+		events.publishEvent(new ReportChangedEvent(Change.RESOLVED, eventId, null, admin(), reporter, null,
 				NotificationRelatedType.COMMENT, UUID.randomUUID()));
 
 		assertThat(sql.queryForMap("select type, recipient_id from notifications where event_id = ?", eventId))
@@ -77,11 +84,13 @@ class ReportNotificationIntegrationTest {
 	void resolutionNotifiesBothPartiesOnceAndKeepsTheReporterAnonymous() {
 		UUID owner = account();
 		UUID reporter = account();
-		var resolution = decision(Change.RESOLVED, admin(), reporter, owner);
+		UUID report = UUID.randomUUID();
+		UUID admin = admin();
+		var resolution = decision(Change.RESOLVED, report, audit(report, admin, Change.RESOLVED), admin, reporter, owner);
 		events.publishEvent(resolution);
 		events.publishEvent(resolution);
 
-		var rows = sql.queryForList("select * from notifications where event_id = ? order by type", resolution.eventId());
+		var rows = sql.queryForList("select * from notifications where event_id = ? order by type", report);
 		assertThat(rows).hasSize(2);
 		assertThat(rows.getFirst()).containsEntry("type", "REPORT_AGAINST_YOU_RESOLVED")
 			.containsEntry("actor_id", null).containsEntry("recipient_id", owner);
@@ -90,8 +99,15 @@ class ReportNotificationIntegrationTest {
 			.containsEntry("actor_id", resolution.actorId()).containsEntry("recipient_id", reporter);
 	}
 
-	private ReportChangedEvent decision(Change change, UUID admin, UUID reporter, UUID owner) {
-		return new ReportChangedEvent(change, UUID.randomUUID(), admin, reporter, owner,
+	private UUID audit(UUID report, UUID admin, Change change) {
+		return sql.queryForObject("""
+				insert into audit_logs (actor_id, action, target_type, target_id)
+				values (?, ?, 'REPORT', ?) returning id
+				""", UUID.class, admin, "REPORT_" + change.name(), report);
+	}
+
+	private ReportChangedEvent decision(Change change, UUID report, UUID auditId, UUID admin, UUID reporter, UUID owner) {
+		return new ReportChangedEvent(change, report, auditId, admin, reporter, owner,
 				NotificationRelatedType.ACCOUNT, owner);
 	}
 

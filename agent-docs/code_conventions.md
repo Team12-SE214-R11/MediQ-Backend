@@ -116,7 +116,20 @@ Max `size` is 20; no list endpoint may return an unbounded result (NFR-01.3). Th
 - State machines (account, content, verification, report, image, notification, vote) are enforced in the service, not trusted from the client. See `MediQ-Docs/.../05-State-Diagrams`.
 - No slow external calls inside a transaction. Email goes through the `email_outbox` table (written in the same transaction, sent by a job). Object-storage writes use compensating deletes if the database step fails (NFR-10.6).
 - Every admin action writes an audit row through `AuditLogService` in the same transaction.
-- Notifications are created in the same transaction as the event that causes them.
+- Comments, replies, verification decisions and manual report transitions create notifications inside the business transaction. For owner deletions and admin content removals, the deletion, report closures and audit entries commit together. The notification listener handles each target in a new transaction after commit. For admin removals the publisher uses `ReportsResolvedByDeletion.adminRemoved(...)` once for the root and once for each cascaded comment with open reports. A delivery failure logs only the target ID. [PR #58 decision](https://github.com/Team12-SE214-R11/MediQ-Backend/pull/58#issuecomment-7723099405)
+
+### Notification events (FR-09, BR-19)
+
+| Event | Notification and recipient | `event_id` |
+| --- | --- | --- |
+| Comment on a question or article | `COMMENT_ON_QUESTION` or `COMMENT_ON_ARTICLE` to the root author | New comment ID |
+| Reply | `COMMENT_REPLY` (stored as `REPLY_TO_COMMENT`) to the immediate parent author | New reply ID |
+| Doctor verification decision | `VERIFICATION_APPROVED`, `VERIFICATION_REJECTED` or `VERIFICATION_REVOKED` to the applicant | Verification history entry ID |
+| Report submitted | `REPORT_CREATED` to the reporter as a system acknowledgement | Report ID |
+| Admin resolves, rejects or reopens a report | `REPORT_RESOLVED`, `REPORT_REJECTED` or `REPORT_REOPENED` to the reporter. Resolution also sends `REPORT_AGAINST_YOU_RESOLVED` to the reported party | Report ID for terminal resolution. For each rejection or reopening, reuse the persisted ID returned by the transition’s audit write |
+| Author deletes reported content or admin removes it | `REPORT_RESOLVED` to each reporter and one `REPORT_AGAINST_YOU_RESOLVED` to the content owner | Report ID for each reporter, content ID for the owner |
+
+The unique key is `(event_id, recipient_id, type)`. A new rejection after reopening has its own event ID. `RESOLVED` is terminal under BR-20. Both resolution paths store `actor_id = NULL` for the reported party. Votes and self-interactions generate no notification. [MediQ SRS (Markdown)](https://github.com/Team12-SE214-R11/MediQ-Docs/blob/main/Requirements-Specification/Tai-lieu-dac-ta-yeu-cau.md)
 
 ---
 

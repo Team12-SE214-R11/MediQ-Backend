@@ -11,6 +11,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import java.util.List;
 import java.util.UUID;
 
 import ch.qos.logback.classic.Level;
@@ -22,6 +23,9 @@ import com.mediq.content.ContentDeletedEvent;
 import com.mediq.content.entity.DeleteReason;
 import com.mediq.content.entity.Revision;
 import com.mediq.notification.NotificationService;
+import com.mediq.notification.NotificationService.NotificationRelatedType;
+import com.mediq.notification.ReportsResolvedByDeletion;
+import com.mediq.notification.ReportsResolvedByDeletion.ResolvedReport;
 import com.mediq.notification.internal.NotificationEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -142,6 +146,88 @@ class ContentDeletionReportListenerIntegrationTest {
 				""", Integer.class, owner)).isEqualTo(1);
 		verify(auditLog, times(2)).record(isNull(), eq("REPORT_RESOLVED"), eq("REPORT"),
 				any(UUID.class));
+		assertThat(logs.list).noneMatch(event -> event.getLevel() == Level.ERROR);
+	}
+
+	@Test
+	void adminRemovalOfAQuestionAndItsCommentsNotifiesEachPartyAfterCommitAndSurvivesReplay() {
+		UUID questionOwner = insertAccount();
+		UUID commentOwner = insertAccount();
+		UUID questionReporter = insertAccount();
+		UUID commentReporter = insertAccount();
+		UUID question = insertQuestion(questionOwner);
+		UUID comment = UUID.randomUUID();
+		UUID questionReport = UUID.randomUUID();
+		UUID commentReport = UUID.randomUUID();
+
+		var root = ReportsResolvedByDeletion.adminRemoved(NotificationRelatedType.QUESTION, question, questionOwner,
+				List.of(new ResolvedReport(questionReport, questionReporter)));
+		var cascaded = ReportsResolvedByDeletion.adminRemoved(NotificationRelatedType.COMMENT, comment, commentOwner,
+				List.of(new ResolvedReport(commentReport, commentReporter)));
+		var tx = new TransactionTemplate(transactionManager);
+		tx.executeWithoutResult(status -> {
+			events.publishEvent(root);
+			events.publishEvent(cascaded);
+			assertThat(sql.queryForObject("select count(*) from notifications where related_id in (?, ?)",
+					Integer.class, question, comment)).isZero();
+		});
+
+		assertAdminRemovalNotices(root, questionReport, questionReporter);
+		assertAdminRemovalNotices(cascaded, commentReport, commentReporter);
+		String delivered = "select id, status, read_at from notifications where related_id in (?, ?) order by id";
+		sql.update("update notifications set status = 'READ', read_at = now() where event_id = ?", commentReport);
+		var beforeReplay = sql.queryForList(delivered, question, comment);
+		tx.executeWithoutResult(status -> {
+			events.publishEvent(root);
+			events.publishEvent(cascaded);
+		});
+		assertThat(sql.queryForList(delivered, question, comment)).isEqualTo(beforeReplay);
+	}
+
+	private void assertAdminRemovalNotices(ReportsResolvedByDeletion event, UUID reportId, UUID reporter) {
+		var rows = sql.queryForList("""
+				select type, recipient_id, event_id, actor_id, related_type, status, read_at, title, summary
+				from notifications where related_id = ? order by type
+				""", event.targetId());
+		assertThat(rows).hasSize(2);
+		assertThat(rows.getFirst()).containsEntry("type", "REPORT_AGAINST_YOU_RESOLVED")
+			.containsEntry("recipient_id", event.ownerId()).containsEntry("event_id", event.targetId())
+			.containsEntry("actor_id", null);
+		assertThat(rows.getLast()).containsEntry("type", "REPORT_RESOLVED")
+			.containsEntry("recipient_id", reporter).containsEntry("event_id", reportId);
+		assertThat(rows).allSatisfy(row -> {
+			assertThat(row).containsEntry("related_type", event.targetType().name())
+				.containsEntry("status", "UNREAD").containsEntry("read_at", null);
+			assertThat(row.get("title") + " " + row.get("summary")).containsIgnoringCase("quản trị")
+				.doesNotContain("chủ sở hữu", "Synthetic user", reporter.toString());
+		});
+	}
+
+	@Test
+	void preservesReadNotificationsWrittenWithThePr47Ids() {
+		UUID owner = insertAccount();
+		UUID reporter = insertAccount();
+		UUID question = insertQuestion(owner);
+		insertReport(reporter, question, "PENDING");
+
+		// Reproduce both records the PR #47 writer would have delivered for the same deletion.
+		sql.update("""
+				insert into notifications (event_id, recipient_id, type, title, summary, related_type, related_id)
+				select id, reporter_id, 'REPORT_RESOLVED', 'Report', 'Closed', 'QUESTION', target_id
+				from reports where target_id = ?
+				""", question);
+		sql.update("""
+				insert into notifications (event_id, recipient_id, type, title, summary, related_type, related_id)
+				values (?, ?, 'REPORT_AGAINST_YOU_RESOLVED', 'Report', 'Closed', 'QUESTION', ?)
+				""", question, owner, question);
+		sql.update("update notifications set status = 'READ', read_at = now() where related_id = ?", question);
+		String delivered = "select id, recipient_id, status, read_at from notifications where related_id = ? order by id";
+		var before = sql.queryForList(delivered, question);
+		assertThat(before).hasSize(2);
+
+		deleteQuestionAs(owner, question);
+
+		assertThat(sql.queryForList(delivered, question)).isEqualTo(before);
 		assertThat(logs.list).noneMatch(event -> event.getLevel() == Level.ERROR);
 	}
 
