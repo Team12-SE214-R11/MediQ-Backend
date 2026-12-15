@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -96,6 +97,43 @@ class ImageCleanupServiceImplTest {
 		verify(imageRepository, never()).deleteOrphanedByIds(any());
 	}
 
+	@Test
+	void rejectsForeignOrMalformedKeysBeforeDeletingAnyObjectOfThatImage() {
+		UUID id = UUID.randomUUID();
+		String own = "content/" + id + "/";
+		String foreign = "content/" + UUID.randomUUID() + "/display.jpg";
+		List<OrphanedImageProjection> bad = List.of(
+				projection(id, own + "original.jpg", foreign, own + "thumbnail.jpg"),
+				projection(id, own + "original.jpg", own + "display.exe", own + "thumbnail.jpg"),
+				projection(id, own + "original.jpg", own + "original.jpg", own + "thumbnail.jpg"),
+				projection(id, own + "original.jpg", own + "display.jpg", null));
+		for (OrphanedImageProjection image : bad) {
+			when(imageRepository.findOrphanedBatch(FIXED_NOW, null, null, 2)).thenReturn(List.of(image));
+
+			assertThatThrownBy(() -> service.cleanupOrphanedImages(Duration.ofHours(1), 2))
+				.isInstanceOf(IllegalStateException.class).hasMessage("All orphan image purge attempts failed (1)");
+		}
+		// The first key is valid in every case, so deleting it before validating the rest would show up here.
+		verify(storage, never()).deletePublicObjects(any());
+		verify(imageRepository, never()).deleteOrphanedByIds(any());
+	}
+
+	@Test
+	void keepsPurgingValidImagesWhenAnotherImageHasAnInvalidKey() {
+		UUID okId = UUID.randomUUID();
+		UUID badId = UUID.randomUUID();
+		String own = "content/" + badId + "/";
+		var bad = projection(badId, own + "original.jpg", "content/" + okId + "/display.jpg", own + "thumbnail.jpg");
+		var ok = projection(okId);
+		when(imageRepository.findOrphanedBatch(FIXED_NOW, null, null, 2)).thenReturn(List.of(bad, ok));
+		when(imageRepository.deleteOrphanedByIds(List.of(okId))).thenReturn(1);
+
+		assertThat(service.cleanupOrphanedImages(Duration.ofHours(1), 2)).isEqualTo(1);
+		verify(storage, times(1)).deletePublicObjects(any());
+		verify(storage).deletePublicObjects(keys(okId));
+		verify(imageRepository).deleteOrphanedByIds(List.of(okId));
+	}
+
 	private static List<String> keys(UUID id) {
 		String prefix = "content/" + id + "/";
 		return List.of(prefix + "original.jpg", prefix + "display.jpg", prefix + "thumbnail.jpg");
@@ -103,12 +141,16 @@ class ImageCleanupServiceImplTest {
 
 	private static OrphanedImageProjection projection(UUID id) {
 		List<String> keys = keys(id);
+		return projection(id, keys.get(0), keys.get(1), keys.get(2));
+	}
+
+	private static OrphanedImageProjection projection(UUID id, String original, String display, String thumbnail) {
 		OrphanedImageProjection image = mock(OrphanedImageProjection.class);
 		when(image.getId()).thenReturn(id);
 		when(image.getUploadedAt()).thenReturn(FIXED_NOW);
-		when(image.getOriginalKey()).thenReturn(keys.get(0));
-		when(image.getDisplayKey()).thenReturn(keys.get(1));
-		when(image.getThumbnailKey()).thenReturn(keys.get(2));
+		when(image.getOriginalKey()).thenReturn(original);
+		when(image.getDisplayKey()).thenReturn(display);
+		when(image.getThumbnailKey()).thenReturn(thumbnail);
 		return image;
 	}
 
