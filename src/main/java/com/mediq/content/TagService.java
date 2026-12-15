@@ -28,4 +28,14 @@ public interface TagService {
 	 */
 	TagContentsResponse contents(UUID viewerId, UUID tagId, TagContentFilter filter, CursorQuery query);
 
+	/** Creates a new active specialty tag after enforcing case-insensitive uniqueness among non-deleted tags. */
+	TagView createTag(String name);
+
+	/** Soft-deletes an active tag so it can no longer be selected while existing content retains its link. */
+	void deleteTag(UUID tagId);
+
+	/** Minimal tag projection exposed across module boundaries. */
+	record TagView(UUID id, String name) {
+	}
+
 }

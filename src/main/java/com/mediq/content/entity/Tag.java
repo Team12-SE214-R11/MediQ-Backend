@@ -44,6 +44,11 @@ public class Tag {
 		return deletedAt == null;
 	}
 
+	/** Marks this tag as soft-deleted without affecting existing content associations (BR-17). */
+	public void markDeleted(Instant at) {
+		this.deletedAt = Objects.requireNonNull(at, "at");
+	}
+
 	public UUID getId() {
 		return id;
 	}

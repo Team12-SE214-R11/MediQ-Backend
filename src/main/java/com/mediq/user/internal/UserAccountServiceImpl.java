@@ -3,14 +3,25 @@ package com.mediq.user.internal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.common.api.AppException;
+import com.mediq.common.api.PageQuery;
+import com.mediq.common.api.PaginationResponse;
+import com.mediq.common.storage.StorageAdapter;
 import com.mediq.security.Role;
 import com.mediq.security.AccountRevocationLookup.AccountAuthState;
 import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.AccountConflictException;
 import com.mediq.user.AccountRepository;
+import com.mediq.user.AccountRepository.ExpiredSuspensionProjection;
+import com.mediq.user.AccountStateConflictException;
+import com.mediq.user.AccountStateConflictException.ConflictKind;
 import com.mediq.user.AccountStatus;
 import com.mediq.user.UserAccountService;
 import com.mediq.user.entity.Account;
@@ -18,9 +29,13 @@ import org.hibernate.exception.ConstraintViolationException;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class UserAccountServiceImpl implements UserAccountService {
@@ -31,20 +46,30 @@ public class UserAccountServiceImpl implements UserAccountService {
 	private static final String EMAIL_UNIQUE_INDEX = "uq_accounts_email_active";
 	private static final String USERNAME_UNIQUE_INDEX = "uq_accounts_username_active";
 
+	private static final String THUMBNAIL_FILE = "thumbnail.jpg";
+
 	private final AccountRepository accountRepository;
 	private final Clock clock;
 	private final TokenRevocationStore tokenRevocationStore;
+	private final StorageAdapter storage;
 
 	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock) {
-		this(accountRepository, clock, null);
+		this(accountRepository, clock, null, null);
+	}
+
+	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock,
+			TokenRevocationStore tokenRevocationStore) {
+		this(accountRepository, clock, tokenRevocationStore, null);
 	}
 
 	@Autowired
 	public UserAccountServiceImpl(AccountRepository accountRepository, Clock clock,
-			TokenRevocationStore tokenRevocationStore) {
+			@Autowired(required = false) TokenRevocationStore tokenRevocationStore,
+			@Autowired(required = false) StorageAdapter storage) {
 		this.accountRepository = accountRepository;
 		this.clock = clock;
 		this.tokenRevocationStore = tokenRevocationStore;
+		this.storage = storage;
 	}
 
 	/** Checks active email uniqueness while ignoring soft-deleted accounts. */
@@ -185,6 +210,134 @@ public class UserAccountServiceImpl implements UserAccountService {
 		if (tokenRevocationStore != null) {
 			tokenRevocationStore.cacheAuthState(accountId, authState);
 		}
+	}
+
+	private void overwriteAuthStateCacheAfterCommit(UUID accountId, AccountAuthState authState) {
+		if (tokenRevocationStore == null) {
+			return;
+		}
+		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCommit() {
+					tokenRevocationStore.cacheAuthState(accountId, authState);
+				}
+			});
+		}
+		else {
+			tokenRevocationStore.cacheAuthState(accountId, authState);
+		}
+	}
+
+	/** Lists all non-deleted accounts (including {@code ADMIN}) using 1-based offset pagination (API-ADM-10). */
+	@Override
+	@Transactional(readOnly = true)
+	public PaginationResponse<AdminAccountView> listAdminAccounts(PageQuery query) {
+		Sort sort = Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.ASC, "id"));
+		Page<Account> page = accountRepository.findByDeletedAtIsNull(query.toPageable(sort));
+		return PaginationResponse.from(page, account -> new AdminAccountView(account.getId(), account.getDisplayName(),
+				account.getUsername(), account.getRole(), account.getStatus()));
+	}
+
+	/** Loads administrative details for a non-deleted account (API-ADM-11). */
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<AdminAccountDetailView> findAdminAccountDetail(UUID accountId) {
+		return accountRepository.findByIdAndDeletedAtIsNull(accountId).map(account -> {
+			boolean suspended = account.getStatus() == AccountStatus.SUSPENDED;
+			return new AdminAccountDetailView(account.getId(), account.getDisplayName(), account.getUsername(),
+					account.getRole(), account.getStatus(), account.getEmail(), account.getCreatedAt(),
+					suspended ? account.getSuspendedUntil() : null,
+					suspended ? account.getSuspensionReason() : null);
+		});
+	}
+
+	/**
+	 * Transitions an {@code ACTIVE} account to {@code SUSPENDED} for {@code days} (or indefinitely when {@code null}),
+	 * flushing DB triggers and updating Redis after commit (API-ADM-12, BR-22, NFR-04.6).
+	 */
+	@Override
+	@Transactional
+	public Instant suspendActiveAccount(UUID accountId, Integer days, String reason) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(AppException::notFound);
+		if (account.getStatus() == AccountStatus.SUSPENDED) {
+			throw new AccountStateConflictException(ConflictKind.ALREADY_SUSPENDED);
+		}
+		Instant now = clock.instant();
+		Instant suspendedUntil = days == null ? null : now.plus(Duration.ofDays(days));
+		account.suspend(suspendedUntil, reason, now);
+		accountRepository.saveAndFlush(account);
+		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(false, now));
+		return suspendedUntil;
+	}
+
+	/**
+	 * Transitions a {@code SUSPENDED} account back to {@code ACTIVE} while preserving {@code token_valid_after} and
+	 * refreshing Redis after commit (API-ADM-13, BR-22).
+	 */
+	@Override
+	@Transactional
+	public void unsuspendAccount(UUID accountId) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(AppException::notFound);
+		if (account.getStatus() != AccountStatus.SUSPENDED) {
+			throw new AccountStateConflictException(ConflictKind.NOT_SUSPENDED);
+		}
+		account.unsuspend(clock.instant());
+		accountRepository.saveAndFlush(account);
+		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(true, account.getTokenValidAfter()));
+	}
+
+	/** Loads anonymized-safe author summaries keyed by account UUID (BR-29). */
+	@Override
+	@Transactional(readOnly = true)
+	public Map<UUID, AuthorSummaryView> findAuthorSummariesByIds(Collection<UUID> ids) {
+		if (ids == null || ids.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, AuthorSummaryView> result = new LinkedHashMap<>();
+		for (Account account : accountRepository.findAllById(ids)) {
+			boolean deleted = account.getStatus() == AccountStatus.DELETED || account.getDeletedAt() != null;
+			String avatarUrl = (!deleted && account.getAvatarKey() != null && storage != null)
+					? storage.publicUrl(account.getAvatarKey() + THUMBNAIL_FILE) : null;
+			boolean verifiedDoctor = !deleted && account.getRole() == Role.VERIFIED_DOCTOR;
+			result.put(account.getId(), new AuthorSummaryView(account.getId(), account.getUsername(),
+					account.getDisplayName(), avatarUrl, verifiedDoctor));
+		}
+		return result;
+	}
+
+	/** Counts non-deleted {@code NORMAL_USER} and {@code VERIFIED_DOCTOR} accounts by status (API-ADM-16). */
+	@Override
+	@Transactional(readOnly = true)
+	public AccountDashboardCounts countAccountsForDashboard() {
+		return new AccountDashboardCounts(
+				accountRepository.countByRoleAndStatusAndDeletedAtIsNull(Role.NORMAL_USER, AccountStatus.ACTIVE),
+				accountRepository.countByRoleAndStatusAndDeletedAtIsNull(Role.VERIFIED_DOCTOR, AccountStatus.ACTIVE),
+				accountRepository.countByRoleAndStatusAndDeletedAtIsNull(Role.NORMAL_USER, AccountStatus.SUSPENDED),
+				accountRepository.countByRoleAndStatusAndDeletedAtIsNull(Role.VERIFIED_DOCTOR,
+						AccountStatus.SUSPENDED));
+	}
+
+	/**
+	 * Automatically reactivates expired {@code SUSPENDED} accounts (FR-10, BR-22) while preserving
+	 * {@code token_valid_after} so pre-suspension tokens remain rejected (NFR-04.6).
+	 */
+	@Override
+	@Transactional
+	public int autoUnsuspendExpiredAccounts(int batchSize) {
+		Instant now = clock.instant();
+		List<ExpiredSuspensionProjection> due = accountRepository.findExpiredSuspensions(now, batchSize);
+		if (due.isEmpty()) {
+			return 0;
+		}
+		List<UUID> ids = due.stream().map(ExpiredSuspensionProjection::getId).toList();
+		int updated = accountRepository.unsuspendByIds(ids, now);
+		for (ExpiredSuspensionProjection row : due) {
+			overwriteAuthStateCache(row.getId(), new AccountAuthState(true, row.getTokenValidAfter()));
+		}
+		return updated;
 	}
 
 	/** Stores the encrypted Base32 TOTP secret and activates 2FA for the account. */

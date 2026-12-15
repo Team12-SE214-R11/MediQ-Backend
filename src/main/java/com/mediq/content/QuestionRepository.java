@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mediq.content.entity.ContentStatus;
 import com.mediq.content.entity.Question;
 import jakarta.persistence.LockModeType;
 
@@ -109,5 +110,8 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
 			""",
 			nativeQuery = true)
 	Page<SearchRow> search(@Param("q") String q, @Param("likeText") String likeText, Pageable pageable);
+
+	/** Counts active questions for the admin dashboard (API-ADM-16). */
+	long countByStatusAndDeletedAtIsNull(ContentStatus status);
 
 }

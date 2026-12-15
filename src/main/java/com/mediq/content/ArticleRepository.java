@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.content.entity.Article;
+import com.mediq.content.entity.ContentStatus;
 import jakarta.persistence.LockModeType;
 
 import org.springframework.data.domain.Limit;
@@ -154,5 +155,8 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 			""",
 			nativeQuery = true)
 	Page<SearchRow> search(@Param("q") String q, @Param("likeText") String likeText, Pageable pageable);
+
+	/** Counts active articles for the admin dashboard (API-ADM-16). */
+	long countByStatusAndDeletedAtIsNull(ContentStatus status);
 
 }

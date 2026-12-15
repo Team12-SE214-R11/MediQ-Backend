@@ -22,6 +22,7 @@ import com.mediq.content.QuestionTagRepository;
 import com.mediq.content.TagCount;
 import com.mediq.content.TagRepository;
 import com.mediq.content.TagRow;
+import com.mediq.content.TagAlreadyExistsException;
 import com.mediq.content.TagContentFilter;
 import com.mediq.content.TagService;
 import com.mediq.content.ContentEngagementLookup.Engagement;
@@ -36,6 +37,8 @@ import com.mediq.content.entity.Question;
 import com.mediq.content.entity.Revision;
 import com.mediq.content.entity.Tag;
 
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
@@ -153,6 +156,49 @@ public class TagServiceImpl implements TagService {
 
 	private record Row(ContentType type, UUID id, UUID authorId, String title, String body, Integer score,
 			Instant createdAt) {
+	}
+
+	private static final String ACTIVE_NAME_UNIQUE_INDEX = "uq_tags_name_active";
+
+	/** Creates and flushes a new active tag, translating concurrent unique index violations. */
+	@Override
+	@Transactional
+	public TagView createTag(String name) {
+		if (tags.existsByNameIgnoreCaseAndDeletedAtIsNull(name)) {
+			throw new TagAlreadyExistsException(name);
+		}
+		try {
+			Tag saved = tags.saveAndFlush(new Tag(name));
+			return new TagView(saved.getId(), saved.getName());
+		}
+		catch (DataIntegrityViolationException ex) {
+			if (isUniqueNameViolation(ex)) {
+				throw new TagAlreadyExistsException(name);
+			}
+			throw ex;
+		}
+	}
+
+	/** Soft-deletes an active tag, or throws 404 {@code NOT_FOUND} if absent or already deleted. */
+	@Override
+	@Transactional
+	public void deleteTag(UUID tagId) {
+		Tag tag = tags.findByIdAndDeletedAtIsNull(tagId).orElseThrow(AppException::notFound);
+		tag.markDeleted(Instant.now());
+		tags.saveAndFlush(tag);
+	}
+
+	private static boolean isUniqueNameViolation(DataIntegrityViolationException ex) {
+		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+			if (cause instanceof ConstraintViolationException cve && cve.getConstraintName() != null
+					&& cve.getConstraintName().toLowerCase().contains(ACTIVE_NAME_UNIQUE_INDEX)) {
+				return true;
+			}
+			if (cause.getMessage() != null && cause.getMessage().toLowerCase().contains(ACTIVE_NAME_UNIQUE_INDEX)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 }

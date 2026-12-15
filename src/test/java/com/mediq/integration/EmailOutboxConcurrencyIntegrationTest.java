@@ -33,7 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Verifies against real PostgreSQL that overlapping immediate dispatch and scheduled polling claim an outbox row
  * atomically and deliver the email at most once.
  */
-@SpringBootTest
+@SpringBootTest(properties = "mediq.scheduling.enabled=false")
 class EmailOutboxConcurrencyIntegrationTest {
 
 	@Autowired

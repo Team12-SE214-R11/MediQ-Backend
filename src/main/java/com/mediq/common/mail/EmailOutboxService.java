@@ -29,7 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class EmailOutboxService {
 
 	private static final Logger log = LoggerFactory.getLogger(EmailOutboxService.class);
-	private static final Duration BASE_RETRY_DELAY = Duration.ofSeconds(30);
+	private static final Duration BASE_RETRY_DELAY = Duration.ofMinutes(2);
 	private static final Duration DISPATCH_LEASE = Duration.ofMinutes(2);
 
 	private final EmailOutboxRepository repository;
@@ -74,6 +74,18 @@ public class EmailOutboxService {
 				expiresAt));
 		eventPublisher.publishEvent(new EmailEnqueuedEvent(saved.getId()));
 		return saved.getId();
+	}
+
+	/** Marks overdue {@code PENDING} outbox rows as {@code FAILED} ({@code EXPIRED}) and clears their payloads. */
+	@Transactional
+	public int expireOverduePending(int batchSize) {
+		return repository.expireOverduePending(clock.instant(), batchSize);
+	}
+
+	/** Physically removes completed outbox rows older than {@code retention}. */
+	@Transactional
+	public int purgeCompletedOlderThan(Duration retention, int batchSize) {
+		return repository.purgeCompletedOlderThan(clock.instant().minus(retention), batchSize);
 	}
 
 	public int dispatchDueEmails() {

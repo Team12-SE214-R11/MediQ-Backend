@@ -2,11 +2,13 @@ package com.mediq.audit.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.mediq.audit.AuditActorLookup;
 import com.mediq.audit.AuditEntry;
 import com.mediq.audit.AuditLogService;
 import org.junit.jupiter.api.Test;
@@ -15,10 +17,13 @@ import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -27,9 +32,20 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
-@Import(AuditLogServiceImpl.class)
+@Import({ AuditLogServiceImpl.class, AuditLogServiceImplIntegrationTest.TestConfig.class })
 @Testcontainers
 class AuditLogServiceImplIntegrationTest {
+
+	@TestConfiguration
+	static class TestConfig {
+		@Bean
+		Clock clock() {
+			return Clock.systemUTC();
+		}
+	}
+
+	@MockitoBean
+	private AuditActorLookup auditActorLookup;
 
 	private static final String ACTION = "DOCTOR_PROFILE_VISIBILITY_CHANGED";
 

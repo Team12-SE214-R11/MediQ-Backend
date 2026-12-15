@@ -97,6 +97,27 @@ public interface CommentRepository extends JpaRepository<Comment, UUID> {
 	@Query("update Comment c set c.score = c.score + :delta where c.id = :commentId and c.deletedAt is null")
 	int incrementScore(@Param("commentId") UUID commentId, @Param("delta") int delta);
 
+	/** Lists comments soft-deleted by a root/parent cascade at the exact removal timestamp. */
+	@Query("""
+			select c.id as id, c.authorId as authorId
+			from Comment c
+			where c.rootType = :rootType
+			  and c.rootId = :rootId
+			  and c.deletedAt = :deletedAt
+			  and c.deleteReason = :reason
+			""")
+	List<CascadedComment> findCascadedComments(@Param("rootType") Comment.RootType rootType,
+			@Param("rootId") UUID rootId, @Param("deletedAt") Instant deletedAt,
+			@Param("reason") Comment.DeleteReason reason);
+
+	interface CascadedComment {
+
+		UUID getId();
+
+		UUID getAuthorId();
+
+	}
+
 	interface Placement {
 
 		Comment.RootType getRootType();

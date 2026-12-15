@@ -25,4 +25,7 @@ public interface DoctorVerificationRepository extends JpaRepository<DoctorVerifi
 	Optional<DoctorVerification> findFirstByAccountIdAndStatusInOrderBySubmittedAtDescIdDesc(UUID accountId,
 			Collection<VerificationStatus> statuses);
 
+	/** Counts doctor verification requests in a given status (API-ADM-16). */
+	long countByStatus(VerificationStatus status);
+
 }

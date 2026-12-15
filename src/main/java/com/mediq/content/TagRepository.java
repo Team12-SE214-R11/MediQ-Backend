@@ -1,5 +1,6 @@
 package com.mediq.content;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.content.entity.Tag;
@@ -52,5 +53,11 @@ public interface TagRepository extends JpaRepository<Tag, UUID> {
 			""",
 			nativeQuery = true)
 	Page<SearchRow> searchRanked(@Param("q") String q, @Param("likeText") String likeText, Pageable pageable);
+
+	/** Checks whether an active (non-deleted) tag already exists with the same name, case-insensitively. */
+	boolean existsByNameIgnoreCaseAndDeletedAtIsNull(String name);
+
+	/** Loads an active (non-deleted) tag by UUID. */
+	Optional<Tag> findByIdAndDeletedAtIsNull(UUID id);
 
 }

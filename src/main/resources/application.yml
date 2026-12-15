@@ -78,8 +78,8 @@ mediq:
     from: ${MEDIQ_MAIL_FROM:no-reply@mediq.health}
     public-url: ${MEDIQ_PUBLIC_URL:https://localhost}
     outbox:
-      poll-delay: 5s
-      batch-size: 20
+      poll-delay: 2m
+      batch-size: 50
   security:
     jwt:
       secret: ${MEDIQ_JWT_SECRET}
