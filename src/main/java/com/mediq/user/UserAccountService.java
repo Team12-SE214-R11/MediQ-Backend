@@ -36,6 +36,12 @@ public interface UserAccountService {
 	/** Locks the non-deleted account in the caller's transaction before committing an account-scoped write. */
 	Optional<AccountAuthView> lockActiveOrSuspendedById(UUID accountId);
 
+	/**
+	 * Sets NORMAL_USER or VERIFIED_DOCTOR in the caller's transaction. The caller holds the lock of
+	 * {@link #lockActiveOrSuspendedById}.
+	 */
+	void changeDoctorRole(UUID accountId, Role role);
+
 	/** Loads credential, lockout, and 2FA state by normalized email for sign-in and password recovery. */
 	Optional<AccountCredentialView> findCredentialsByEmail(String normalizedEmail);
 

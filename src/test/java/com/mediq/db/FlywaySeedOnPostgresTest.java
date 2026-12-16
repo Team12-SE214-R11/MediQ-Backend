@@ -52,7 +52,7 @@ class FlywaySeedOnPostgresTest {
 
 			try (Connection c = DriverManager.getConnection(base + tempDb, user, password)) {
 				assertThat(strings(c, "SELECT version || ':' || success FROM flyway_schema_history ORDER BY installed_rank"))
-						.containsExactly("1:true", "1.1:true");
+						.containsExactly("1:true", "1.1:true", "2:true");
 
 				assertThat(count(c, "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' "
 						+ "AND table_name <> 'flyway_schema_history'")).isEqualTo(25);

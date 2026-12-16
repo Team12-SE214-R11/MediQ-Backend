@@ -35,7 +35,6 @@ import com.mediq.verification.VerificationHistoryRepository;
 import com.mediq.verification.VerificationService;
 import com.mediq.verification.VerificationStatus;
 import com.mediq.verification.VerificationType;
-import com.mediq.verification.dto.LicenseFileView;
 import com.mediq.verification.dto.OwnVerificationRequest;
 import com.mediq.verification.dto.OwnVerificationStatus;
 import com.mediq.verification.dto.SubmissionResult;
@@ -72,11 +71,12 @@ public class VerificationServiceImpl implements VerificationService {
 	private final AuthorLookup authorLookup;
 	private final TransactionOperations transactions;
 	private final Clock clock;
+	private final LicenseFileViews fileViews;
 	private final String consentVersion;
 
 	public VerificationServiceImpl(DoctorVerificationRepository verifications, LicenseFileRepository licenseFiles,
 			VerificationHistoryRepository history, LicenseStorage storage, UserAccountService userAccounts,
-			AuthorLookup authorLookup, TransactionOperations transactions, Clock clock,
+			AuthorLookup authorLookup, TransactionOperations transactions, Clock clock, LicenseFileViews fileViews,
 			@Value("${mediq.verification.consent-version:v1.0}") String consentVersion) {
 		this.verifications = verifications;
 		this.licenseFiles = licenseFiles;
@@ -86,6 +86,7 @@ public class VerificationServiceImpl implements VerificationService {
 		this.authorLookup = authorLookup;
 		this.transactions = transactions;
 		this.clock = clock;
+		this.fileViews = fileViews;
 		this.consentVersion = consentVersion;
 	}
 
@@ -170,6 +171,8 @@ public class VerificationServiceImpl implements VerificationService {
 
 	private SubmissionResult persist(UUID accountId, VerificationType type, VerificationSubmission submission,
 			List<ValidFile> files) {
+		// Serialises with the Admin decisions: a revoke cannot slip in between the check and the insert.
+		userAccounts.lockActiveOrSuspendedById(accountId);
 		requireEligible(accountId, type);
 		Instant now = Instant.now(clock);
 		DoctorVerification verification = verifications.saveAndFlush(new DoctorVerification(accountId, type,
@@ -281,16 +284,9 @@ public class VerificationServiceImpl implements VerificationService {
 	}
 
 	private OwnVerificationRequest toOwnRequest(DoctorVerification v) {
-		boolean identityPurged = v.getIdentityPurgedAt() != null;
-		List<LicenseFileView> files = licenseFiles.findByVerificationIdOrderByUploadedAtAscIdAsc(v.getId())
-			.stream()
-			.map(file -> new LicenseFileView(file.getId(),
-					identityPurged || file.getPurgedAt() != null ? null : file.getOriginalFilename(),
-					file.getMimeType(), file.getSizeBytes(), file.getUploadedAt(), file.getPurgedAt(), null, null))
-			.toList();
 		return new OwnVerificationRequest(v.getId(), v.getType(), v.getStatus(), mask(v.getLicenseNumber()),
 				v.getSpecialty(), v.getSubmittedAt(), v.getDecidedAt(), v.getRejectionReason(),
-				v.getRevocationReason(), v.getLicenseFilesPurgeAt(), files);
+				v.getRevocationReason(), v.getLicenseFilesPurgeAt(), fileViews.of(v, v.getAccountId()));
 	}
 
 	/** Keeps at most the last four characters; a number of four or fewer is hidden entirely. */

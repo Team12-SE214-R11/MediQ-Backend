@@ -1,10 +1,12 @@
 package com.mediq.verification.internal;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.util.Collection;
 
 import com.mediq.common.storage.StorageException;
 import com.mediq.verification.LicenseStorage;
+import io.minio.GetObjectArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
@@ -40,6 +42,16 @@ class MinioLicenseStorage implements LicenseStorage {
 		}
 		catch (Exception ex) {
 			throw new StorageException("Could not store license object", ex);
+		}
+	}
+
+	@Override
+	public byte[] get(String key) {
+		try (InputStream in = minioClient.getObject(GetObjectArgs.builder().bucket(PRIVATE_BUCKET).object(key).build())) {
+			return in.readAllBytes();
+		}
+		catch (Exception ex) {
+			throw new StorageException("Could not read license object", ex);
 		}
 	}
 

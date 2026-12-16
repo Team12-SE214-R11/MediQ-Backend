@@ -35,6 +35,7 @@ import com.mediq.verification.dto.UploadedFile;
 import com.mediq.verification.dto.VerificationSubmission;
 import com.mediq.verification.entity.DoctorVerification;
 import com.mediq.verification.entity.VerificationHistoryEntry;
+import com.mediq.verification.internal.LicenseFileViews;
 import com.mediq.verification.internal.VerificationServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,13 +65,16 @@ class VerificationServiceImplTest {
 	private UserAccountService userAccounts;
 	@Mock
 	private AuthorLookup authorLookup;
+	@Mock
+	private LicenseFileViews fileViews;
 
 	private VerificationServiceImpl service;
 
 	@BeforeEach
 	void setUp() {
 		service = new VerificationServiceImpl(verifications, licenseFiles, history, storage, userAccounts,
-				authorLookup, TransactionOperations.withoutTransaction(), Clock.fixed(NOW, ZoneOffset.UTC), "v1.0");
+				authorLookup, TransactionOperations.withoutTransaction(), Clock.fixed(NOW, ZoneOffset.UTC), fileViews,
+				"v1.0");
 	}
 
 	private static byte[] png() throws IOException {

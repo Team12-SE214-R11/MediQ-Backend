@@ -18,8 +18,8 @@ import org.hibernate.annotations.Generated;
 
 /**
  * One doctor verification request ({@code doctor_verifications}). A submission is write-once: the professional fields
- * and the evidence are never edited, a new request is made instead (BR-31). Status changes by an Admin belong to the
- * review workflow and are not modelled here yet.
+ * and the evidence are never edited, a new request is made instead (BR-31). Only the status and the
+ * decision columns change, through the methods below; the services check the state first.
  */
 @Entity
 @Table(name = "doctor_verifications")
@@ -101,6 +101,36 @@ public class DoctorVerification {
 		this.practiceStartYear = practiceStartYear;
 		this.consentedAt = Objects.requireNonNull(consentedAt, "consentedAt");
 		this.consentVersion = Objects.requireNonNull(consentVersion, "consentVersion");
+	}
+
+	public void approve(Instant now) {
+		this.status = VerificationStatus.APPROVED;
+		this.decidedAt = now;
+	}
+
+	public void reject(String reason, Instant now) {
+		this.status = VerificationStatus.REJECTED;
+		this.rejectionReason = Objects.requireNonNull(reason, "reason");
+		this.decidedAt = now;
+	}
+
+	public void revoke(String reason, Instant now) {
+		this.status = VerificationStatus.REVOKED;
+		this.revocationReason = Objects.requireNonNull(reason, "reason");
+		this.decidedAt = now;
+	}
+
+	/** A pending request dropped by the system when its owner is revoked. */
+	public void cancel() {
+		this.status = VerificationStatus.CANCELLED;
+	}
+
+	/** REJECTED back to PENDING; the earlier rejection stays in the history. */
+	public void reopen() {
+		this.status = VerificationStatus.PENDING;
+		this.rejectionReason = null;
+		this.decidedAt = null;
+		this.licenseFilesPurgeAt = null;
 	}
 
 	public UUID getId() {

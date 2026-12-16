@@ -2,6 +2,7 @@ package com.mediq.user.entity;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import com.mediq.security.Role;
@@ -200,6 +201,34 @@ public class Account {
 		this.failedLoginCount = 0;
 		this.tokenValidAfter = now;
 		this.updatedAt = now;
+	}
+
+	/**
+	 * Grants or removes the doctor role when an Admin decides on a verification (BR-04). ADMIN never changes. A real
+	 * change advances {@code tokenValidAfter}: the role is a JWT claim, so an Access Token issued before the change
+	 * would otherwise keep the old role until it expires. The client then refreshes and gets the new role.
+	 *
+	 * <p>A token's {@code iat} has a resolution of one second and the filter refuses {@code iat <= tokenValidAfter}.
+	 * The cutoff is therefore the whole second before the change: tokens of earlier seconds are revoked, while the
+	 * token a client gets by refreshing right after the change is not refused for sharing its second. Only a token
+	 * issued in the very same second as the decision survives with the old role, for at most its 15 minutes.
+	 *
+	 * @return whether the role changed
+	 */
+	public boolean changeDoctorRole(Role role, Instant now) {
+		if (this.role == Role.ADMIN || role == Role.ADMIN) {
+			throw new IllegalStateException("The ADMIN role is immutable");
+		}
+		if (this.role == role) {
+			return false;
+		}
+		this.role = role;
+		Instant cutoff = now.truncatedTo(ChronoUnit.SECONDS).minusSeconds(1);
+		if (this.tokenValidAfter == null || cutoff.isAfter(this.tokenValidAfter)) {
+			this.tokenValidAfter = cutoff;
+		}
+		this.updatedAt = now;
+		return true;
 	}
 
 	/** Replaces the public display name (UC-USR-001.2). Callers pass an already validated, trimmed value. */
