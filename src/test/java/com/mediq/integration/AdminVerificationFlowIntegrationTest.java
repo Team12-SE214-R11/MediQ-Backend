@@ -10,12 +10,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.Base64;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
 import com.mediq.security.JwtTokenProvider;
+import com.mediq.security.RefreshCookieFactory;
 import com.mediq.security.Role;
 import com.mediq.verification.DoctorVerificationRepository;
 import com.mediq.verification.HistoryAction;
@@ -37,9 +40,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.DynamicPropertySource;
@@ -76,6 +81,12 @@ class AdminVerificationFlowIntegrationTest {
 	private EntityManager entityManager;
 	@Autowired
 	private JwtTokenProvider tokens;
+
+	@Autowired
+	private PasswordEncoder passwordEncoder;
+
+	@Autowired
+	private StringRedisTemplate redis;
 	@Autowired
 	private DoctorVerificationRepository verifications;
 	@Autowired
@@ -194,16 +205,49 @@ class AdminVerificationFlowIntegrationTest {
 	}
 
 	@Test
-	void anAccessTokenIssuedBeforeTheRoleChangeIsRevoked() throws Exception {
-		RequestPostProcessor before = as(applicant, Role.NORMAL_USER);
-		// iat has a resolution of one second: a token of the very second of the decision is not revoked.
-		Thread.sleep(1100);
-		mvc.perform(post(API + "{id}/approve", requestId).with(as(admin, Role.ADMIN))).andExpect(status().isOk());
+	void afterApproveAndRevokeTheOldTokenExpiresAndARefreshCarriesTheNewRole() throws Exception {
+		sql.update("update accounts set password_hash = ? where id = ?", passwordEncoder.encode("Flow@12345"),
+				applicant);
+		MvcResult login = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"email\":\"" + applicant + "@example.test\",\"password\":\"Flow@12345\"}"))
+			.andExpect(status().isOk()).andReturn();
 
-		// The role is a JWT claim; the old token must not keep NORMAL_USER (or, after a revoke, VERIFIED_DOCTOR).
-		mvc.perform(get("/api/v1/notifications").with(before))
+		mvc.perform(post(API + "{id}/approve", requestId).with(as(admin, Role.ADMIN))).andExpect(status().isOk());
+		MvcResult asDoctor = assertExpiredThenRefresh(login, Role.NORMAL_USER, Role.VERIFIED_DOCTOR);
+
+		// The test transaction never commits, so the after-commit cache overwrite is done by hand.
+		redis.delete("mediq:token_valid_after:" + applicant);
+		mvc.perform(post(API + "{id}/revoke", requestId).with(as(admin, Role.ADMIN))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Gian lận\"}"))
+			.andExpect(status().isOk());
+		redis.delete("mediq:token_valid_after:" + applicant);
+		assertExpiredThenRefresh(asDoctor, Role.VERIFIED_DOCTOR, Role.NORMAL_USER);
+	}
+
+	/** The access token of {@code session} is out of date; its refresh cookie still works. */
+	private MvcResult assertExpiredThenRefresh(MvcResult session, Role oldRole, Role newRole) throws Exception {
+		String oldToken = accessTokenOf(session);
+		assertThat(claimsOf(oldToken)).contains("\"role\":\"" + oldRole.name() + "\"");
+		mvc.perform(get("/api/v1/notifications").header(HttpHeaders.AUTHORIZATION, "Bearer " + oldToken))
 			.andExpect(status().isUnauthorized())
-			.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+			.andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
+
+		MvcResult refreshed = mvc.perform(post("/api/v1/auth/refresh")
+				.header(HttpHeaders.ORIGIN, "http://localhost:5173").cookie(session.getResponse().getCookie(RefreshCookieFactory.COOKIE_NAME)))
+			.andExpect(status().isOk()).andReturn();
+		String newToken = accessTokenOf(refreshed);
+		assertThat(claimsOf(newToken)).contains("\"role\":\"" + newRole.name() + "\"");
+		mvc.perform(get("/api/v1/notifications").header(HttpHeaders.AUTHORIZATION, "Bearer " + newToken))
+			.andExpect(status().isOk());
+		return refreshed;
+	}
+
+	private static String accessTokenOf(MvcResult result) throws Exception {
+		return JsonPath.read(result.getResponse().getContentAsString(), "$.accessToken");
+	}
+
+	private static String claimsOf(String token) {
+		return new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
 	}
 
 	@Test

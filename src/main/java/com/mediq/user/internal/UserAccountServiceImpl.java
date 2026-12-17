@@ -134,7 +134,8 @@ public class UserAccountServiceImpl implements UserAccountService {
 		Instant now = clock.instant();
 		if (account.changeDoctorRole(role, now)) {
 			overwriteAuthStateCacheAfterCommit(accountId,
-					new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE, account.getTokenValidAfter()));
+					new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE, account.getTokenValidAfter(),
+							account.getRole()));
 		}
 	}
 
@@ -202,7 +203,8 @@ public class UserAccountServiceImpl implements UserAccountService {
 		account.updatePasswordHash(newPasswordHash, now, clearLoginFailures, revokeAccessTokens);
 		accountRepository.save(account);
 		if (revokeAccessTokens) {
-			overwriteAuthStateCache(accountId, new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE, now));
+			overwriteAuthStateCache(accountId, new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE, now,
+					account.getRole()));
 		}
 	}
 
@@ -298,7 +300,8 @@ public class UserAccountServiceImpl implements UserAccountService {
 		}
 		account.unsuspend(clock.instant());
 		accountRepository.saveAndFlush(account);
-		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(true, account.getTokenValidAfter()));
+		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(true, account.getTokenValidAfter(),
+				account.getRole()));
 	}
 
 	/** Loads anonymized-safe author summaries keyed by account UUID (BR-29). */

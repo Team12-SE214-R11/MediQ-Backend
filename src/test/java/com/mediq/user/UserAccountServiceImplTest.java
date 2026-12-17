@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.mediq.security.AccountRevocationLookup;
+import com.mediq.security.Role;
 import com.mediq.security.TokenRevocationStore;
 import com.mediq.user.entity.Account;
 import com.mediq.user.internal.AccountRevocationLookupImpl;
@@ -74,7 +75,7 @@ class UserAccountServiceImplTest {
 		when(accountRepository.findById(id)).thenReturn(Optional.of(active));
 
 		Optional<AccountRevocationLookup.AccountAuthState> activeState = lookup.findAuthState(id);
-		assertThat(activeState).contains(new AccountRevocationLookup.AccountAuthState(true, cutoff));
+		assertThat(activeState).contains(new AccountRevocationLookup.AccountAuthState(true, cutoff, Role.NORMAL_USER));
 
 		ReflectionTestUtils.setField(active, "status", AccountStatus.SUSPENDED);
 		Optional<AccountRevocationLookup.AccountAuthState> suspendedState = lookup.findAuthState(id);
@@ -157,7 +158,8 @@ class UserAccountServiceImplTest {
 
 		service.updatePasswordHash(id, "reset-hash", true, true);
 		assertThat(account.getTokenValidAfter()).isEqualTo(NOW);
-		verify(revocationStore).cacheAuthState(id, new AccountRevocationLookup.AccountAuthState(true, NOW));
+		verify(revocationStore).cacheAuthState(id,
+				new AccountRevocationLookup.AccountAuthState(true, NOW, Role.NORMAL_USER));
 
 		service.suspendAccount(id, NOW.plus(Duration.ofDays(7)), "Policy violation");
 		assertThat(account.getStatus()).isEqualTo(AccountStatus.SUSPENDED);

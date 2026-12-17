@@ -94,7 +94,7 @@ class RedisTokenBlacklistIntegrationTest {
 
 		// Negative-cache "NONE" in mediq:token_valid_after:{id} is populated after first request.
 		String tokenValidAfterKey = "mediq:token_valid_after:" + userId;
-		assertThat(redisTemplate.opsForValue().get(tokenValidAfterKey)).isEqualTo("NONE");
+		assertThat(redisTemplate.opsForValue().get(tokenValidAfterKey)).isEqualTo("NONE|NORMAL_USER");
 		assertThat(redisTemplate.getExpire(tokenValidAfterKey)).isNotNull().isPositive()
 			.isLessThanOrEqualTo(Duration.ofMinutes(15).toSeconds());
 
@@ -119,7 +119,8 @@ class RedisTokenBlacklistIntegrationTest {
 		createdKeys.add(redisKey);
 
 		tokenRevocationStore.cacheAuthState(userId,
-				new com.mediq.security.AccountRevocationLookup.AccountAuthState(true, Instant.now()));
+				new com.mediq.security.AccountRevocationLookup.AccountAuthState(true, Instant.now(),
+						com.mediq.security.Role.NORMAL_USER));
 
 		mvc.perform(get("/api/v1/integration-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.token()))
 			.andExpect(status().isUnauthorized())

@@ -786,7 +786,7 @@
       ]
     },
     {
-      "name": "The old applicant token is revoked after the role change",
+      "name": "The old applicant token expires after the role change",
       "request": {
         "method": "GET",
         "header": [],
@@ -808,9 +808,9 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test(\"The old applicant token is revoked after the role change\", () => {",
+              "pm.test(\"The old applicant token expires after the role change\", () => {",
               "  pm.response.to.have.status(401);",
-              "  pm.expect(pm.response.json().code).to.eql(\"TOKEN_REVOKED\");",
+              "  pm.expect(pm.response.json().code).to.eql(\"TOKEN_EXPIRED\");",
               "});"
             ]
           }

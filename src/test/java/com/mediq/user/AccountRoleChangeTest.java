@@ -11,61 +11,26 @@ import org.junit.jupiter.api.Test;
 
 import org.springframework.test.util.ReflectionTestUtils;
 
-/** The role is a JWT claim, so a real change of it must end the sessions that carry the old one (BR-04, BR-05). */
+/** A change of role does not end the sessions; the filter asks the client to refresh instead (BR-04, BR-05). */
 class AccountRoleChangeTest {
 
 	private static final Instant CREATED = Instant.parse("2026-12-01T00:00:00Z");
 	private static final Instant NOW = Instant.parse("2026-12-16T03:00:00.750Z");
-	/** The whole second before the change: see {@link Account#changeDoctorRole}. */
-	private static final Instant CUTOFF = Instant.parse("2026-12-16T02:59:59Z");
 
 	private static Account normalUser() {
 		return Account.createNormalUser("a@example.test", "applicant", "Applicant", "hash", CREATED);
 	}
 
 	@Test
-	void grantingTheDoctorRoleChangesItAndRevokesOlderTokens() {
+	void grantingAndTakingBackTheDoctorRoleKeepsTheSessions() {
 		Account account = normalUser();
 
 		assertThat(account.changeDoctorRole(Role.VERIFIED_DOCTOR, NOW)).isTrue();
-
 		assertThat(account.getRole()).isEqualTo(Role.VERIFIED_DOCTOR);
-		assertThat(account.getTokenValidAfter()).isEqualTo(CUTOFF);
-	}
-
-	@Test
-	void takingTheDoctorRoleBackRevokesOlderTokensToo() {
-		Account account = normalUser();
-		account.changeDoctorRole(Role.VERIFIED_DOCTOR, NOW);
-		Instant later = NOW.plusSeconds(3600);
-
-		assertThat(account.changeDoctorRole(Role.NORMAL_USER, later)).isTrue();
+		assertThat(account.changeDoctorRole(Role.NORMAL_USER, NOW.plusSeconds(3600))).isTrue();
 
 		assertThat(account.getRole()).isEqualTo(Role.NORMAL_USER);
-		assertThat(account.getTokenValidAfter()).isEqualTo(later.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).minusSeconds(1));
-	}
-
-	@Test
-	void aTokenIssuedInTheSecondAfterTheChangeIsNotRefusedButOneFromBeforeIs() {
-		Account account = normalUser();
-		account.changeDoctorRole(Role.VERIFIED_DOCTOR, NOW);
-
-		// The filter refuses {@code iat <= tokenValidAfter}; iat has a resolution of one second.
-		Instant sameSecondAsTheChange = Instant.parse("2026-12-16T03:00:00Z");
-		Instant theSecondBefore = Instant.parse("2026-12-16T02:59:59Z");
-		assertThat(sameSecondAsTheChange.isAfter(account.getTokenValidAfter())).isTrue();
-		assertThat(theSecondBefore.isAfter(account.getTokenValidAfter())).isFalse();
-	}
-
-	@Test
-	void aLaterCutoffOfAnotherEventIsNeverMovedBack() {
-		Account account = normalUser();
-		Instant passwordChange = NOW.plusSeconds(600);
-		account.updatePasswordHash("hash2", passwordChange, false, true);
-
-		account.changeDoctorRole(Role.VERIFIED_DOCTOR, NOW);
-
-		assertThat(account.getTokenValidAfter()).isEqualTo(passwordChange);
+		assertThat(account.getTokenValidAfter()).isNull();
 	}
 
 	@Test

@@ -77,30 +77,37 @@ class RedisTokenRevocationStoreTest {
 				Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
 
 		UUID accountId = UUID.randomUUID();
-		store.cacheAuthState(accountId, new AccountRevocationLookup.AccountAuthState(true, FIXED_NOW));
+		store.cacheAuthState(accountId, new AccountRevocationLookup.AccountAuthState(true, FIXED_NOW, Role.NORMAL_USER));
 
 		verify(ops).set(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,
-				Long.toString(FIXED_NOW.toEpochMilli()), Duration.ofMinutes(15));
+				FIXED_NOW.toEpochMilli() + "|NORMAL_USER", Duration.ofMinutes(15));
 
-		store.cacheAuthStateIfAbsent(accountId, new AccountRevocationLookup.AccountAuthState(true, null),
+		store.cacheAuthStateIfAbsent(accountId, new AccountRevocationLookup.AccountAuthState(true, null, Role.NORMAL_USER),
 				Duration.ofSeconds(30));
 		verify(ops).setIfAbsent(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,
-				RedisTokenRevocationStore.NO_CUTOFF_VALUE, Duration.ofSeconds(30));
+				RedisTokenRevocationStore.NO_CUTOFF_VALUE + "|NORMAL_USER", Duration.ofSeconds(30));
 
 		when(ops.get(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId))
-			.thenReturn(Long.toString(FIXED_NOW.toEpochMilli()));
+			.thenReturn(FIXED_NOW.toEpochMilli() + "|VERIFIED_DOCTOR");
 		assertThat(store.findCachedAuthState(accountId))
-			.contains(new AccountRevocationLookup.AccountAuthState(true, FIXED_NOW));
+			.contains(new AccountRevocationLookup.AccountAuthState(true, FIXED_NOW, Role.VERIFIED_DOCTOR));
 
 		// Negative-cache active account without cutoff ("NONE") and inactive account ("INACTIVE|<ms>").
-		store.cacheAuthState(accountId, new AccountRevocationLookup.AccountAuthState(true, null));
+		store.cacheAuthState(accountId, new AccountRevocationLookup.AccountAuthState(true, null, Role.NORMAL_USER));
 		verify(ops).set(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,
-				RedisTokenRevocationStore.NO_CUTOFF_VALUE, Duration.ofMinutes(15));
+				RedisTokenRevocationStore.NO_CUTOFF_VALUE + "|NORMAL_USER", Duration.ofMinutes(15));
 
 		when(ops.get(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId))
-			.thenReturn(RedisTokenRevocationStore.NO_CUTOFF_VALUE);
+			.thenReturn(RedisTokenRevocationStore.NO_CUTOFF_VALUE + "|NORMAL_USER");
 		assertThat(store.findCachedAuthState(accountId))
-			.contains(new AccountRevocationLookup.AccountAuthState(true, null));
+			.contains(new AccountRevocationLookup.AccountAuthState(true, null, Role.NORMAL_USER));
+
+		// A value of the old format has no role: a cache miss, so the database is asked again.
+		for (String legacy : List.of(RedisTokenRevocationStore.NO_CUTOFF_VALUE,
+				Long.toString(FIXED_NOW.toEpochMilli()))) {
+			when(ops.get(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId)).thenReturn(legacy);
+			assertThat(store.findCachedAuthState(accountId)).isEmpty();
+		}
 
 		store.cacheAuthState(accountId, new AccountRevocationLookup.AccountAuthState(false, FIXED_NOW));
 		verify(ops).set(RedisTokenRevocationStore.TOKEN_VALID_AFTER_KEY_PREFIX + accountId,

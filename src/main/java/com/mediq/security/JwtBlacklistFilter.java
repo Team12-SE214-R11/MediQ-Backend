@@ -26,7 +26,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Checks every authenticated JWT Bearer request against the Redis blacklist and account revocation cutoff (NFR-04.6)
- * immediately after signature verification, returning {@code 401 TOKEN_REVOKED} when invalidated.
+ * immediately after signature verification, returning {@code 401 TOKEN_REVOKED} when invalidated and
+ * {@code 401 TOKEN_EXPIRED} when only the role claim is out of date.
  */
 public class JwtBlacklistFilter extends OncePerRequestFilter {
 
@@ -97,6 +98,12 @@ public class JwtBlacklistFilter extends OncePerRequestFilter {
 			}
 			if (authState.tokenValidAfter() != null && !issuedAt.isAfter(authState.tokenValidAfter())) {
 				reject(response, CommonErrorCode.TOKEN_REVOKED);
+				return;
+			}
+			// The role changed since this token was issued: the client refreshes, the session stays.
+			if (authState.role() != null
+					&& !authState.role().name().equals(jwt.getClaimAsString(JwtTokenProvider.CLAIM_ROLE))) {
+				reject(response, CommonErrorCode.TOKEN_EXPIRED);
 				return;
 			}
 		}
