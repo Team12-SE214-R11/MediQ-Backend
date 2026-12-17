@@ -27,6 +27,8 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 
 	private static final String INACTIVE_PREFIX = INACTIVE_VALUE + "|";
 
+	private static final String ROLE_SEPARATOR = "|";
+
 	private final StringRedisTemplate redisTemplate;
 
 	private final SecurityProperties properties;
@@ -101,15 +103,17 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 					? INACTIVE_VALUE
 					: INACTIVE_PREFIX + authState.tokenValidAfter().toEpochMilli();
 		}
-		return authState.tokenValidAfter() == null
+		String cutoff = authState.tokenValidAfter() == null
 				? NO_CUTOFF_VALUE
 				: Long.toString(authState.tokenValidAfter().toEpochMilli());
+		return authState.role() == null ? cutoff : cutoff + ROLE_SEPARATOR + authState.role().name();
 	}
 
+	/**
+	 * An active value written before the role was cached has no role. It is reported as a cache miss, so the state
+	 * is read from the database instead of being trusted or refused.
+	 */
 	private static Optional<AccountAuthState> deserialize(String raw) {
-		if (NO_CUTOFF_VALUE.equals(raw)) {
-			return Optional.of(new AccountAuthState(true, null));
-		}
 		if (INACTIVE_VALUE.equals(raw)) {
 			return Optional.of(new AccountAuthState(false, null));
 		}
@@ -117,7 +121,22 @@ public class RedisTokenRevocationStore implements TokenRevocationStore {
 			return parseEpochMillis(raw.substring(INACTIVE_PREFIX.length()))
 				.map(cutoff -> new AccountAuthState(false, cutoff));
 		}
-		return parseEpochMillis(raw).map(cutoff -> new AccountAuthState(true, cutoff));
+		int separator = raw.indexOf(ROLE_SEPARATOR);
+		if (separator < 0) {
+			return Optional.empty();
+		}
+		Role role;
+		try {
+			role = Role.valueOf(raw.substring(separator + 1));
+		}
+		catch (IllegalArgumentException ex) {
+			return Optional.empty();
+		}
+		String cutoff = raw.substring(0, separator);
+		if (NO_CUTOFF_VALUE.equals(cutoff)) {
+			return Optional.of(new AccountAuthState(true, null, role));
+		}
+		return parseEpochMillis(cutoff).map(instant -> new AccountAuthState(true, instant, role));
 	}
 
 	private static Optional<Instant> parseEpochMillis(String raw) {

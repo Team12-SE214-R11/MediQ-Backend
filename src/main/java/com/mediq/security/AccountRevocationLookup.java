@@ -18,7 +18,22 @@ public interface AccountRevocationLookup {
 	 */
 	Optional<Suspension> findSuspension(UUID accountId);
 
-	record AccountAuthState(boolean active, Instant tokenValidAfter) {
+	/**
+	 * {@code role} is the account's current role, compared with the role claim of an Access Token. It is only kept
+	 * for an active account; {@code null} means unknown.
+	 */
+	record AccountAuthState(boolean active, Instant tokenValidAfter, Role role) {
+
+		public AccountAuthState {
+			if (!active) {
+				role = null;
+			}
+		}
+
+		public AccountAuthState(boolean active, Instant tokenValidAfter) {
+			this(active, tokenValidAfter, null);
+		}
+
 	}
 
 	/** {@code until} is null for an indefinite suspension. */

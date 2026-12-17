@@ -115,7 +115,9 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 	 * Vietnamese full-text search without diacritics (REQ-SOC-018) over titles, bodies, tag names and author names: the generated
 	 * {@code search_vector} and the query both pass through {@code fn_unaccent_immutable}, and the title, tag names
 	 * and author names match partially through the trigram indexes. A hit that only matches a tag or an author still
-	 * ranks above zero. {@code likeText} is {@code q} with LIKE wildcards escaped by {@code !}. A title that only resembles {@code q}
+	 * ranks above zero. Each way of matching is its own
+	 * {@code UNION} branch, so that it can use its own index; one {@code OR} over all of them reads every row.
+	 * {@code likeText} is {@code q} with LIKE wildcards escaped by {@code !}. A title that only resembles {@code q}
 	 * (a typo) matches through {@code pg_trgm} word similarity ({@code <%}, GIN trigram index) and adds a small bonus.
 	 */
 	@Query(value = """
@@ -126,33 +128,33 @@ public interface ArticleRepository extends JpaRepository<Article, UUID> {
 			            as double precision) as relevance
 			from articles q
 			where q.deleted_at is null
-			  and (q.search_vector @@ websearch_to_tsquery('simple', fn_unaccent_immutable(:q))
-			       or fn_unaccent_immutable(lower(q.title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
-			       or fn_unaccent_immutable(lower(:q)) <% fn_unaccent_immutable(lower(q.title))
-			       or exists (select 1 from article_tags ct join tags t on t.id = ct.tag_id
-			                   where ct.article_id = q.id and t.deleted_at is null
-			                     and fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!')
-			       or exists (select 1 from accounts ac
-			                  where ac.id = q.author_id and ac.deleted_at is null
-			                    and (fn_unaccent_immutable(lower(ac.display_name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
-			                         or fn_unaccent_immutable(lower(ac.username)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!')))
-			order by relevance desc, q.created_at desc, q.id desc
+			  and q.id in (
+    select id from articles where search_vector @@ websearch_to_tsquery('simple', fn_unaccent_immutable(:q))
+    union
+    select id from articles where fn_unaccent_immutable(lower(title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+    union
+    select id from articles where fn_unaccent_immutable(lower(:q)) <% fn_unaccent_immutable(lower(title))
+    union
+    select ct.article_id from article_tags ct join tags t on t.id = ct.tag_id where t.deleted_at is null and fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+    union
+    select a.id from accounts ac join articles a on a.author_id = ac.id where ac.deleted_at is null and (fn_unaccent_immutable(lower(ac.display_name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!' or fn_unaccent_immutable(lower(ac.username)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'))
+order by relevance desc, q.created_at desc, q.id desc
 			""",
 			countQuery = """
 			select count(*)
 			from articles q
 			where q.deleted_at is null
-			  and (q.search_vector @@ websearch_to_tsquery('simple', fn_unaccent_immutable(:q))
-			       or fn_unaccent_immutable(lower(q.title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
-			       or fn_unaccent_immutable(lower(:q)) <% fn_unaccent_immutable(lower(q.title))
-			       or exists (select 1 from article_tags ct join tags t on t.id = ct.tag_id
-			                   where ct.article_id = q.id and t.deleted_at is null
-			                     and fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!')
-			       or exists (select 1 from accounts ac
-			                  where ac.id = q.author_id and ac.deleted_at is null
-			                    and (fn_unaccent_immutable(lower(ac.display_name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
-			                         or fn_unaccent_immutable(lower(ac.username)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!')))
-			""",
+			  and q.id in (
+    select id from articles where search_vector @@ websearch_to_tsquery('simple', fn_unaccent_immutable(:q))
+    union
+    select id from articles where fn_unaccent_immutable(lower(title)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+    union
+    select id from articles where fn_unaccent_immutable(lower(:q)) <% fn_unaccent_immutable(lower(title))
+    union
+    select ct.article_id from article_tags ct join tags t on t.id = ct.tag_id where t.deleted_at is null and fn_unaccent_immutable(lower(t.name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'
+    union
+    select a.id from accounts ac join articles a on a.author_id = ac.id where ac.deleted_at is null and (fn_unaccent_immutable(lower(ac.display_name)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!' or fn_unaccent_immutable(lower(ac.username)) like '%' || fn_unaccent_immutable(lower(:likeText)) || '%' escape '!'))
+""",
 			nativeQuery = true)
 	Page<SearchRow> search(@Param("q") String q, @Param("likeText") String likeText, Pageable pageable);
 

@@ -1,0 +1,1189 @@
+{
+  "info": {
+    "name": "MediQ – Doctor Verification (Admin)",
+    "description": "Run in order with Newman against an isolated database. Set baseUrl (origin only), adminEmail/adminPassword (the seeded ADMIN), adminTotpSecret (MEDIQ_ADMIN_TOTP_SECRET, needed because ADMIN signs in with 2FA), and applicantEmail/applicantPassword: a NORMAL_USER with a verified email who has never submitted a verification request. Place fixture.png in the runner working directory (newman run ... --working-dir postman). The run submits one request, then rejects, reopens, approves and revokes it, so use a fresh applicant for every run. The applicant must be able to log in again after each role change; the second and later logins are expected. Do not export credentials.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8080",
+      "type": "string"
+    },
+    {
+      "key": "adminEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "applicantEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "applicantPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "requestId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "applicantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "downloadUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "applicantToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminTotpSecret",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Admin logs in",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\": \"{{adminEmail}}\", \"password\": \"{{adminPassword}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Admin logs in\", function (done) {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  if (!d.requiresTwoFactor) {",
+              "    pm.expect(d.accessToken).to.be.a('string').and.not.empty;",
+              "    pm.collectionVariables.set('adminToken', d.accessToken);",
+              "    return done();",
+              "  }",
+              "  // ADMIN bắt buộc 2FA: tính mã TOTP (RFC 6238, SHA1, 30 giây) từ biến adminTotpSecret.",
+              "  const CryptoJS = require('crypto-js');",
+              "  const secret = String(pm.variables.get('adminTotpSecret') || '').toUpperCase().replace(/[^A-Z2-7]/g, '');",
+              "  pm.expect(secret, 'adminTotpSecret').to.not.be.empty;",
+              "  const bits = secret.split('').map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');",
+              "  const keyHex = bits.match(/.{8}/g).map(b => parseInt(b, 2).toString(16).padStart(2, '0')).join('');",
+              "  const counter = Math.floor(Date.now() / 30000).toString(16).padStart(16, '0');",
+              "  const hash = CryptoJS.HmacSHA1(CryptoJS.enc.Hex.parse(counter), CryptoJS.enc.Hex.parse(keyHex)).toString();",
+              "  const offset = parseInt(hash.slice(-1), 16) * 2;",
+              "  const code = String((parseInt(hash.substr(offset, 8), 16) & 0x7fffffff) % 1000000).padStart(6, '0');",
+              "  pm.sendRequest({",
+              "    url: pm.variables.get('baseUrl') + '/api/v1/auth/2fa/verify',",
+              "    method: 'POST',",
+              "    header: { 'Content-Type': 'application/json' },",
+              "    body: { mode: 'raw', raw: JSON.stringify({ challengeToken: d.challengeToken, totpCode: code }) }",
+              "  }, (err, res) => {",
+              "    try {",
+              "      pm.expect(err).to.be.null;",
+              "      pm.expect(res.code).to.eql(200);",
+              "      pm.collectionVariables.set('adminToken', res.json().accessToken);",
+              "      done();",
+              "    } catch (e) {",
+              "      done(e);",
+              "    }",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Applicant logs in",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\": \"{{applicantEmail}}\", \"password\": \"{{applicantPassword}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Applicant logs in\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.accessToken).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('applicantToken', d.accessToken);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Applicant submits a new request (API-DV-01)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/verification-requests",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{applicantToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "licenseNumber",
+              "value": "NEWMAN-{{$timestamp}}",
+              "type": "text"
+            },
+            {
+              "key": "specialty",
+              "value": "Tim mạch",
+              "type": "text"
+            },
+            {
+              "key": "professionalTitle",
+              "value": "Bác sĩ chuyên khoa I",
+              "type": "text"
+            },
+            {
+              "key": "workplace",
+              "value": "Bệnh viện Chợ Rẫy",
+              "type": "text"
+            },
+            {
+              "key": "practiceStartYear",
+              "value": "2015",
+              "type": "text"
+            },
+            {
+              "key": "consentAccepted",
+              "value": "true",
+              "type": "text"
+            },
+            {
+              "key": "certificateFiles",
+              "type": "file",
+              "src": "fixture.png"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Applicant submits a new request (API-DV-01)\", () => {",
+              "  pm.response.to.have.status(201);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.status).to.eql('PENDING');",
+              "  pm.collectionVariables.set('requestId', d.requestId);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Queue is Admin-only",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{applicantToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Queue is Admin-only\", () => {",
+              "  pm.response.to.have.status(403);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Queue requires authentication",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Queue requires authentication\", () => {",
+              "  pm.response.to.have.status(401);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin lists the PENDING queue (API-DV-06)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests?status=PENDING&size=20",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Admin lists the PENDING queue (API-DV-06)\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.items).to.be.an('array');",
+              "  d.items.forEach(i => pm.expect(i.status).to.eql('PENDING'));",
+              "  d.items.forEach(i => pm.expect(i).to.not.have.property('licenseNumber'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin reads the detail with certificate links (API-DV-07)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Admin reads the detail with certificate links (API-DV-07)\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.requestId).to.eql(pm.collectionVariables.get('requestId'));",
+              "  pm.expect(d.certificateFiles).to.be.an('array').with.lengthOf(1);",
+              "  pm.expect(d.certificateFiles[0].downloadUrl).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('applicantId', d.applicant.id);",
+              "  pm.collectionVariables.set('downloadUrl', d.certificateFiles[0].downloadUrl);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin downloads the certificate image",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}{{downloadUrl}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Admin downloads the certificate image\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.headers.get('Content-Type')).to.include('image/');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Unknown request id is 404",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/00000000-0000-4000-8000-000000000000",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Unknown request id is 404\", () => {",
+              "  pm.response.to.have.status(404);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject without a reason is 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/reject",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Reject without a reason is 422\", () => {",
+              "  pm.response.to.have.status(422);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject with a blank reason is 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/reject",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"reason\": \"   \"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Reject with a blank reason is 422\", () => {",
+              "  pm.response.to.have.status(422);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject with a reason over 1000 characters is 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/reject",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"reason\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Reject with a reason over 1000 characters is 422\", () => {",
+              "  pm.response.to.have.status(422);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin rejects with a reason (API-DV-09)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/reject",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"reason\": \"Ảnh chứng chỉ bị mờ\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Admin rejects with a reason (API-DV-09)\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.status).to.eql('REJECTED');",
+              "  pm.expect(d.reason).to.eql('Ảnh chứng chỉ bị mờ');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "A decided request cannot be approved",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/approve",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"A decided request cannot be approved\", () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql(\"INVALID_VERIFICATION_STATE\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Applicant sees the REJECTED notification",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/notifications",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{applicantToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Applicant sees the REJECTED notification\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const n = pm.response.json().items.find(i => i.type === 'VERIFICATION_REJECTED');",
+              "  pm.expect(n, 'VERIFICATION_REJECTED').to.exist;",
+              "  pm.expect(n.target.targetType).to.eql('VERIFICATION');",
+              "  pm.expect(n.target.targetId).to.eql(pm.collectionVariables.get('requestId'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin reopens the rejected request (API-DV-12)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/reopen",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Admin reopens the rejected request (API-DV-12)\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().status).to.eql('PENDING');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reopening a PENDING request is refused",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/reopen",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Reopening a PENDING request is refused\", () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql(\"INVALID_VERIFICATION_STATE\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin approves (API-DV-08)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/approve",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Admin approves (API-DV-08)\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.status).to.eql('APPROVED');",
+              "  pm.expect(d.applicantRole).to.eql('VERIFIED_DOCTOR');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Approving twice is refused",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/approve",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Approving twice is refused\", () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql(\"INVALID_VERIFICATION_STATE\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "The old applicant token expires after the role change",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/notifications",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{applicantToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"The old applicant token expires after the role change\", () => {",
+              "  pm.response.to.have.status(401);",
+              "  pm.expect(pm.response.json().code).to.eql(\"TOKEN_EXPIRED\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Applicant logs in again and gets the doctor role",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\": \"{{applicantEmail}}\", \"password\": \"{{applicantPassword}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Applicant logs in again and gets the doctor role\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.accessToken).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('applicantToken', d.accessToken);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Applicant sees the APPROVED notification",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/notifications",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{applicantToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Applicant sees the APPROVED notification\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const n = pm.response.json().items.find(i => i.type === 'VERIFICATION_APPROVED');",
+              "  pm.expect(n, 'VERIFICATION_APPROVED').to.exist;",
+              "  pm.expect(n.target.targetType).to.eql('VERIFICATION');",
+              "  pm.expect(n.target.targetId).to.eql(pm.collectionVariables.get('requestId'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public doctor profile shows the badge data",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/doctors/{{applicantId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Public doctor profile shows the badge data\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.specialty).to.eql('Tim mạch');",
+              "  pm.expect(d.workplace).to.be.a('string').and.not.empty;",
+              "  pm.expect(d.experienceYears).to.be.a('number');",
+              "  pm.expect(d.verificationStatus).to.eql('APPROVED');",
+              "  pm.expect(d.user.verifiedDoctor).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Revoke without a reason is 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/revoke",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Revoke without a reason is 422\", () => {",
+              "  pm.response.to.have.status(422);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin revokes the title (API-DV-10)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/revoke",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"reason\": \"Phát hiện chứng chỉ giả\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Admin revokes the title (API-DV-10)\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.status).to.eql('REVOKED');",
+              "  pm.expect(d.applicantRole).to.eql('NORMAL_USER');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Revoking twice is refused",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/revoke",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"reason\": \"lần hai\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Revoking twice is refused\", () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql(\"INVALID_VERIFICATION_STATE\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "A revoked request cannot be reopened",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{requestId}}/reopen",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"A revoked request cannot be reopened\", () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql(\"INVALID_VERIFICATION_STATE\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Revoked doctor loses the badge on the public profile",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/doctors/{{applicantId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Revoked doctor loses the badge on the public profile\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.user.verifiedDoctor).to.eql(false);",
+              "  pm.expect(d.verificationStatus).to.eql('REVOKED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Applicant logs in after the revoke",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\": \"{{applicantEmail}}\", \"password\": \"{{applicantPassword}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Applicant logs in after the revoke\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.accessToken).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('applicantToken', d.accessToken);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Applicant sees the REVOKED notification",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/notifications",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{applicantToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Applicant sees the REVOKED notification\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const n = pm.response.json().items.find(i => i.type === 'VERIFICATION_REVOKED');",
+              "  pm.expect(n, 'VERIFICATION_REVOKED').to.exist;",
+              "  pm.expect(n.target.targetType).to.eql('VERIFICATION');",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

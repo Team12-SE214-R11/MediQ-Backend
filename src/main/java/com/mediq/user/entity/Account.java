@@ -202,6 +202,25 @@ public class Account {
 		this.updatedAt = now;
 	}
 
+	/**
+	 * Grants or removes the doctor role when an Admin decides on a verification (BR-04). ADMIN never changes. The
+	 * sessions are kept: {@code tokenValidAfter} does not move. An Access Token carrying the old role is refused
+	 * with {@code TOKEN_EXPIRED}, and the client refreshes to get the new role.
+	 *
+	 * @return whether the role changed
+	 */
+	public boolean changeDoctorRole(Role role, Instant now) {
+		if (this.role == Role.ADMIN || role == Role.ADMIN) {
+			throw new IllegalStateException("The ADMIN role is immutable");
+		}
+		if (this.role == role) {
+			return false;
+		}
+		this.role = role;
+		this.updatedAt = now;
+		return true;
+	}
+
 	/** Replaces the public display name (UC-USR-001.2). Callers pass an already validated, trimmed value. */
 	public void changeDisplayName(String displayName) {
 		this.displayName = displayName;

@@ -28,7 +28,7 @@ public class AccountRevocationLookupImpl implements AccountRevocationLookup {
 	public Optional<AccountAuthState> findAuthState(UUID accountId) {
 		return accountRepository.findById(accountId)
 			.map(account -> new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE,
-					account.getTokenValidAfter()));
+					account.getTokenValidAfter(), account.getRole()));
 	}
 
 	/** Reads the live suspension; only a {@code SUSPENDED} account has one. */

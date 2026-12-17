@@ -15,8 +15,7 @@ import org.hibernate.generator.EventType;
 
 /**
  * Public professional profile of a doctor ({@code doctor_profiles}, one row per account). Approving a request
- * creates or refreshes it (NFR-06.9, Admin workflow); the doctor can only switch {@code hidden} (BR-32), so every
- * other column is read-only here.
+ * creates or refreshes it (NFR-06.9, Admin workflow); the doctor can only switch {@code hidden} (BR-32).
  */
 @Entity
 @Table(name = "doctor_profiles")
@@ -31,19 +30,19 @@ public class DoctorProfile {
 	@Column(name = "account_id", nullable = false, updatable = false)
 	private UUID accountId;
 
-	@Column(name = "license_number", nullable = false, updatable = false, length = 50)
+	@Column(name = "license_number", nullable = false, length = 50)
 	private String licenseNumber;
 
-	@Column(name = "specialty", nullable = false, updatable = false, length = 100)
+	@Column(name = "specialty", nullable = false, length = 100)
 	private String specialty;
 
-	@Column(name = "professional_title", nullable = false, updatable = false, length = 100)
+	@Column(name = "professional_title", nullable = false, length = 100)
 	private String professionalTitle;
 
-	@Column(name = "workplace", nullable = false, updatable = false, length = 200)
+	@Column(name = "workplace", nullable = false, length = 200)
 	private String workplace;
 
-	@Column(name = "practice_start_year", nullable = false, updatable = false)
+	@Column(name = "practice_start_year", nullable = false)
 	private short practiceStartYear;
 
 	@Column(name = "hidden", nullable = false)
@@ -64,6 +63,16 @@ public class DoctorProfile {
 	public DoctorProfile(UUID accountId, String licenseNumber, String specialty, String professionalTitle,
 			String workplace, short practiceStartYear) {
 		this.accountId = Objects.requireNonNull(accountId, "accountId");
+		this.licenseNumber = Objects.requireNonNull(licenseNumber, "licenseNumber");
+		this.specialty = Objects.requireNonNull(specialty, "specialty");
+		this.professionalTitle = Objects.requireNonNull(professionalTitle, "professionalTitle");
+		this.workplace = Objects.requireNonNull(workplace, "workplace");
+		this.practiceStartYear = practiceStartYear;
+	}
+
+	/** Copies the newly approved professional fields; the owner's {@code hidden} choice is kept. */
+	public void refresh(String licenseNumber, String specialty, String professionalTitle, String workplace,
+			short practiceStartYear) {
 		this.licenseNumber = Objects.requireNonNull(licenseNumber, "licenseNumber");
 		this.specialty = Objects.requireNonNull(specialty, "specialty");
 		this.professionalTitle = Objects.requireNonNull(professionalTitle, "professionalTitle");

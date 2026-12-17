@@ -126,6 +126,19 @@ public class UserAccountServiceImpl implements UserAccountService {
 		return accountRepository.findForUpdateByIdAndDeletedAtIsNull(accountId).map(AccountMapper::toAuthView);
 	}
 
+	@Override
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void changeDoctorRole(UUID accountId, Role role) {
+		Account account = accountRepository.findByIdAndDeletedAtIsNull(accountId)
+			.orElseThrow(() -> new IllegalStateException("Active account not found: " + accountId));
+		Instant now = clock.instant();
+		if (account.changeDoctorRole(role, now)) {
+			overwriteAuthStateCacheAfterCommit(accountId,
+					new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE, account.getTokenValidAfter(),
+							account.getRole()));
+		}
+	}
+
 	/** Loads full authentication credentials and lockout state by normalized email. */
 	@Override
 	@Transactional(readOnly = true)
@@ -190,7 +203,8 @@ public class UserAccountServiceImpl implements UserAccountService {
 		account.updatePasswordHash(newPasswordHash, now, clearLoginFailures, revokeAccessTokens);
 		accountRepository.save(account);
 		if (revokeAccessTokens) {
-			overwriteAuthStateCache(accountId, new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE, now));
+			overwriteAuthStateCache(accountId, new AccountAuthState(account.getStatus() == AccountStatus.ACTIVE, now,
+					account.getRole()));
 		}
 	}
 
@@ -286,7 +300,8 @@ public class UserAccountServiceImpl implements UserAccountService {
 		}
 		account.unsuspend(clock.instant());
 		accountRepository.saveAndFlush(account);
-		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(true, account.getTokenValidAfter()));
+		overwriteAuthStateCacheAfterCommit(accountId, new AccountAuthState(true, account.getTokenValidAfter(),
+				account.getRole()));
 	}
 
 	/** Loads anonymized-safe author summaries keyed by account UUID (BR-29). */

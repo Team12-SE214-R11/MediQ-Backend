@@ -11,6 +11,9 @@ public interface LicenseStorage {
 	/** Stores one object, replacing any object with the same key. */
 	void put(String key, byte[] content, String contentType);
 
+	/** Reads one object, for the authenticated download path only. */
+	byte[] get(String key);
+
 	/** Removes the objects, logging instead of throwing: used to undo an upload after a failed database step. */
 	void deleteQuietly(Collection<String> keys);
 

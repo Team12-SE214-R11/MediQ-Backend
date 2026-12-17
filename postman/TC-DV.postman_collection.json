@@ -1,0 +1,2625 @@
+{
+ "info": {
+  "name": "MediQ TC-DV-01..24",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+ },
+ "item": [
+  {
+   "name": "Admin logs in",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/auth/login",
+    "auth": {
+     "type": "noauth"
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"email\": \"admin@mediq.health\", \"password\": \"MediQ@1234\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test(\"Admin logs in\", function (done) {",
+       "  pm.response.to.have.status(200);",
+       "  const d = pm.response.json();",
+       "  if (!d.requiresTwoFactor) {",
+       "    pm.expect(d.accessToken).to.be.a('string').and.not.empty;",
+       "    pm.collectionVariables.set('adminToken', d.accessToken);",
+       "    return done();",
+       "  }",
+       "  // ADMIN bắt buộc 2FA: tính mã TOTP (RFC 6238, SHA1, 30 giây) từ biến adminTotpSecret.",
+       "  const CryptoJS = require('crypto-js');",
+       "  const secret = String(pm.variables.get('adminTotpSecret') || '').toUpperCase().replace(/[^A-Z2-7]/g, '');",
+       "  pm.expect(secret, 'adminTotpSecret').to.not.be.empty;",
+       "  const bits = secret.split('').map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');",
+       "  const keyHex = bits.match(/.{8}/g).map(b => parseInt(b, 2).toString(16).padStart(2, '0')).join('');",
+       "  const counter = Math.floor(Date.now() / 30000).toString(16).padStart(16, '0');",
+       "  const hash = CryptoJS.HmacSHA1(CryptoJS.enc.Hex.parse(counter), CryptoJS.enc.Hex.parse(keyHex)).toString();",
+       "  const offset = parseInt(hash.slice(-1), 16) * 2;",
+       "  const code = String((parseInt(hash.substr(offset, 8), 16) & 0x7fffffff) % 1000000).padStart(6, '0');",
+       "  pm.sendRequest({",
+       "    url: pm.variables.get('baseUrl') + '/api/v1/auth/2fa/verify',",
+       "    method: 'POST',",
+       "    header: { 'Content-Type': 'application/json' },",
+       "    body: { mode: 'raw', raw: JSON.stringify({ challengeToken: d.challengeToken, totpCode: code }) }",
+       "  }, (err, res) => {",
+       "    try {",
+       "      pm.expect(err).to.be.null;",
+       "      pm.expect(res.code).to.eql(200);",
+       "      pm.collectionVariables.set('adminToken', res.json().accessToken);",
+       "      done();",
+       "    } catch (e) {",
+       "      done(e);",
+       "    }",
+       "  });",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "setup login u1",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/auth/login",
+    "auth": {
+     "type": "noauth"
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"email\": \"dv1@test.local\", \"password\": \"MediQ@1234\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"setup login u1\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});",
+       "pm.collectionVariables.set(\"u1\", d.accessToken);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "setup login u2",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/auth/login",
+    "auth": {
+     "type": "noauth"
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"email\": \"dv2@test.local\", \"password\": \"MediQ@1234\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"setup login u2\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});",
+       "pm.collectionVariables.set(\"u2\", d.accessToken);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "setup login u3",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/auth/login",
+    "auth": {
+     "type": "noauth"
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"email\": \"dv3@test.local\", \"password\": \"MediQ@1234\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"setup login u3\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});",
+       "pm.collectionVariables.set(\"u3\", d.accessToken);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "setup login dr",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/auth/login",
+    "auth": {
+     "type": "noauth"
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"email\": \"bs.nguyenvana@mediq.health\", \"password\": \"MediQ@1234\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"setup login dr\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});",
+       "pm.collectionVariables.set(\"dr\", d.accessToken);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-01 submit 1 file",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u1}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-01 submit 1 file\", () => {",
+       "  pm.response.to.have.status(201);",
+       "  pm.expect(d.type).to.eql(\"NEW\");",
+       "  pm.expect(d.status).to.eql(\"PENDING\");",
+       "});",
+       "pm.collectionVariables.set(\"r1\", d.requestId);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-02 submit 5 files",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u2}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-02 submit 5 files\", () => {",
+       "  pm.response.to.have.status(201);",
+       "  pm.expect(d.status).to.eql(\"PENDING\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-03a no file",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-03a no file\", () => {",
+       "  pm.expect(pm.response.code).to.be.within(400, 499);",
+       "  pm.expect(t).to.include(\"REQUIRED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-03b 6 files",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-03b 6 files\", () => {",
+       "  pm.expect(pm.response.code).to.be.within(400, 499);",
+       "  pm.expect(t).to.include(\"TOO_MANY_ITEMS\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-04a pdf",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "dv/doc.pdf"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-04a pdf\", () => {",
+       "  pm.expect(pm.response.code).to.be.within(400, 499);",
+       "  pm.expect(t).to.include(\"UNSUPPORTED_FILE_TYPE\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-04b exe renamed jpg",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "dv/fake.jpg"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-04b exe renamed jpg\", () => {",
+       "  pm.expect(pm.response.code).to.be.within(400, 499);",
+       "  pm.expect(t).to.include(\"UNSUPPORTED_FILE_TYPE\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-05 file over 10MB",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "dv/big.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-05 file over 10MB\", () => {",
+       "  pm.expect(pm.response.code).to.be.within(400, 499);",
+       "  pm.expect(t).to.include(\"FILE_TOO_LARGE\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-06a no licenseNumber",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-06a no licenseNumber\", () => {",
+       "  pm.response.to.have.status(422);",
+       "  pm.expect(t).to.include(\"VALIDATION_FAILED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-06b no consent",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "false",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-06b no consent\", () => {",
+       "  pm.response.to.have.status(422);",
+       "  pm.expect(t).to.include(\"VALIDATION_FAILED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-06c year 1899",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "1899",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-06c year 1899\", () => {",
+       "  pm.response.to.have.status(422);",
+       "  pm.expect(t).to.include(\"VALIDATION_FAILED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-06d future year",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2099",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-06d future year\", () => {",
+       "  pm.response.to.have.status(422);",
+       "  pm.expect(t).to.include(\"VALIDATION_FAILED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-07a admin reads links",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{r1}}",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{adminToken}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-07a admin reads links\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});",
+       "pm.collectionVariables.set(\"url\", d.certificateFiles[0].downloadUrl);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-07b signed url downloads",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}{{url}}",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{adminToken}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-07b signed url downloads\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-07c tampered signature",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}{{url}}x",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{adminToken}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-07c tampered signature\", () => {",
+       "  pm.response.to.have.status(404);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-08 duplicate while pending",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u1}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-08 duplicate while pending\", () => {",
+       "  pm.response.to.have.status(409);",
+       "  pm.expect(t).to.include(\"VERIFICATION_ALREADY_PENDING\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-10 pending status",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests/status",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u1}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-10 pending status\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(t).to.include(\"\\\"hasPending\\\":true\");",
+       "  pm.expect(t).to.include(\"PENDING\");",
+       "  pm.expect(t).to.include(\"7654\");",
+       "  pm.expect(t).to.not.include(\"DV-LIC-987654\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-11 setup reject",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/admin/verification-requests/{{r1}}/reject",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{adminToken}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"reason\": \"Anh bi mo\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-11 setup reject\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-11a rejected status",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests/status",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u1}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-11a rejected status\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(t).to.include(\"REJECTED\");",
+       "  pm.expect(t).to.include(\"Anh bi mo\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-11b notification",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/notifications",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u1}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-11b notification\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(t).to.include(\"VERIFICATION_REJECTED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-12 resubmit",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests/resubmissions",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u1}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-12 resubmit\", () => {",
+       "  pm.response.to.have.status(201);",
+       "  pm.expect(d.type).to.eql(\"RESUBMISSION\");",
+       "  pm.expect(d.status).to.eql(\"PENDING\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-13 resubmit not allowed",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests/resubmissions",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-13 resubmit not allowed\", () => {",
+       "  pm.response.to.have.status(409);",
+       "  pm.expect(t).to.include(\"RESUBMISSION_NOT_ALLOWED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-15a no token",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "noauth"
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-15a no token\", () => {",
+       "  pm.response.to.have.status(401);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-15b doctor",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-15b doctor\", () => {",
+       "  pm.response.to.have.status(403);",
+       "  pm.expect(t).to.include(\"ROLE_NOT_ALLOWED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-15c admin",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{adminToken}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV Chợ Rẫy",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-15c admin\", () => {",
+       "  pm.response.to.have.status(403);",
+       "  pm.expect(t).to.include(\"ROLE_NOT_ALLOWED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-16 hide",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": true}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-16 hide\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(d.hidden).to.eql(true);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-17a unhide without consent",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": false}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-17a unhide without consent\", () => {",
+       "  pm.response.to.have.status(409);",
+       "  pm.expect(t).to.include(\"CONSENT_REQUIRED\");",
+       "  pm.expect(t).to.include(\"v1.0\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-17b consent false",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": false, \"consentAccepted\": false}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-17b consent false\", () => {",
+       "  pm.response.to.have.status(409);",
+       "  pm.expect(t).to.include(\"CONSENT_REQUIRED\");",
+       "  pm.expect(t).to.include(\"v1.0\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-18 unhide with consent",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": false, \"consentAccepted\": true}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-18 unhide with consent\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(d.hidden).to.eql(false);",
+       "  pm.expect(t).to.include(\"v1.0\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-19a hide again",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": true}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-19a hide again\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(d.hidden).to.eql(true);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-19b unhide, consent still valid",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": false}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-19b unhide, consent still valid\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(d.hidden).to.eql(false);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-20a same value",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": false}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-20a same value\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(d.hidden).to.eql(false);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-20b same value again",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": false}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-20b same value again\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(d.hidden).to.eql(false);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-14 doctor update",
+   "request": {
+    "method": "POST",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/verification-requests/updates",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "licenseNumber",
+       "value": "DV-LIC-987654",
+       "type": "text"
+      },
+      {
+       "key": "specialty",
+       "value": "Tim mạch",
+       "type": "text"
+      },
+      {
+       "key": "professionalTitle",
+       "value": "Bác sĩ",
+       "type": "text"
+      },
+      {
+       "key": "workplace",
+       "value": "BV MOI CHUA DUYET",
+       "type": "text"
+      },
+      {
+       "key": "practiceStartYear",
+       "value": "2015",
+       "type": "text"
+      },
+      {
+       "key": "consentAccepted",
+       "value": "true",
+       "type": "text"
+      },
+      {
+       "key": "certificateFiles",
+       "type": "file",
+       "src": "fixture.png"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-14 doctor update\", () => {",
+       "  pm.response.to.have.status(201);",
+       "  pm.expect(d.type).to.eql(\"UPDATE\");",
+       "  pm.expect(d.status).to.eql(\"PENDING\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-22a public view",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/00000000-0000-4000-8000-000000000002",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-22a public view\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(t).to.not.include(\"BV MOI CHUA DUYET\");",
+       "  pm.expect(t).to.not.include(\"008723456\");",
+       "  pm.expect(t).to.not.include(\"\\\"email\\\"\");",
+       "  pm.expect(t).to.not.include(\"certificateFiles\");",
+       "  pm.expect(t).to.not.include(\"rejectionReason\");",
+       "  pm.expect(t).to.not.include(\"\\\"pendingUpdate\\\":true\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-22b owner view",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/00000000-0000-4000-8000-000000000002",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-22b owner view\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(t).to.not.include(\"BV MOI CHUA DUYET\");",
+       "  pm.expect(t).to.not.include(\"008723456\");",
+       "  pm.expect(t).to.not.include(\"\\\"email\\\"\");",
+       "  pm.expect(t).to.not.include(\"certificateFiles\");",
+       "  pm.expect(t).to.not.include(\"rejectionReason\");",
+       "  pm.expect(t).to.include(\"\\\"pendingUpdate\\\":true\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-23 setup hide",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": true}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-23 setup hide\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(d.hidden).to.eql(true);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-23a user",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/00000000-0000-4000-8000-000000000002",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-23a user\", () => {",
+       "  pm.response.to.have.status(404);",
+       "  pm.expect(t).to.include(\"NOT_FOUND\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-23b owner",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/00000000-0000-4000-8000-000000000002",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-23b owner\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-23c admin",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/00000000-0000-4000-8000-000000000002",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{adminToken}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-23c admin\", () => {",
+       "  pm.response.to.have.status(200);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-23d search",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/search?category=DOCTORS&q=V%C4%83n",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-23d search\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(t).to.not.include(\"00000000-0000-4000-8000-000000000002\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-23 restore",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": false}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-23 restore\", () => {",
+       "  pm.response.to.have.status(200);",
+       "  pm.expect(d.hidden).to.eql(false);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-21a no token",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "noauth"
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": true}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-21a no token\", () => {",
+       "  pm.response.to.have.status(401);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-21b never approved",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": true}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-21b never approved\", () => {",
+       "  pm.response.to.have.status(403);",
+       "  pm.expect(t).to.include(\"ROLE_NOT_ALLOWED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-21c admin",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{adminToken}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{\"hidden\": true}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-21c admin\", () => {",
+       "  pm.response.to.have.status(403);",
+       "  pm.expect(t).to.include(\"ROLE_NOT_ALLOWED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-21d missing hidden",
+   "request": {
+    "method": "PUT",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl}}/api/v1/doctors/me/visibility",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{dr}}"
+      }
+     ]
+    },
+    "body": {
+     "mode": "raw",
+     "raw": "{}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-21d missing hidden\", () => {",
+       "  pm.response.to.have.status(422);",
+       "  pm.expect(t).to.include(\"REQUIRED\");",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-24a never approved",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/00000000-0000-4000-8000-000000000003",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-24a never approved\", () => {",
+       "  pm.response.to.have.status(404);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-24b admin id",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/00000000-0000-4000-8000-000000000001",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-24b admin id\", () => {",
+       "  pm.response.to.have.status(404);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-24c unknown id",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/00000000-0000-4000-8000-0000000000ff",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-24c unknown id\", () => {",
+       "  pm.response.to.have.status(404);",
+       "});"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TC-DV-24d bad id",
+   "request": {
+    "method": "GET",
+    "header": [],
+    "url": "{{baseUrl}}/api/v1/doctors/abc",
+    "auth": {
+     "type": "bearer",
+     "bearer": [
+      {
+       "key": "token",
+       "value": "{{u3}}"
+      }
+     ]
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "exec": [
+       "const t = pm.response.text(); let d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"TC-DV-24d bad id\", () => {",
+       "  pm.response.to.have.status(422);",
+       "});"
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "variable": [
+  {
+   "key": "baseUrl",
+   "value": "http://127.0.0.1:8080"
+  },
+  {
+   "key": "adminTotpSecret",
+   "value": "MEDIQDEVADMINTOTPKEY234567ABCDEF"
+  }
+ ]
+}

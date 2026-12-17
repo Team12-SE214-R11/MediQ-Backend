@@ -6,9 +6,30 @@ import java.util.UUID;
 
 import com.mediq.verification.entity.DoctorVerification;
 
+import jakarta.persistence.LockModeType;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface DoctorVerificationRepository extends JpaRepository<DoctorVerification, UUID> {
+
+	/** Read without loading the entity, so that the later locked read is the first one and therefore fresh. */
+	@Query("select v.accountId from DoctorVerification v where v.id = :id")
+	Optional<UUID> findAccountIdById(@Param("id") UUID id);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select v from DoctorVerification v where v.id = :id")
+	Optional<DoctorVerification> lockById(@Param("id") UUID id);
+
+	Page<DoctorVerification> findByStatus(VerificationStatus status, Pageable pageable);
+
+	Page<DoctorVerification> findByStatusAndType(VerificationStatus status, VerificationType type, Pageable pageable);
+
+	Optional<DoctorVerification> findByAccountIdAndStatus(UUID accountId, VerificationStatus status);
 
 	boolean existsByAccountId(UUID accountId);
 

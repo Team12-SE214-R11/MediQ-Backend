@@ -19,4 +19,8 @@ public interface VerificationHistoryRepository extends JpaRepository<Verificatio
 			""")
 	Page<VerificationHistoryEntry> findByAccountId(@Param("accountId") UUID accountId, Pageable pageable);
 
+	/** The newest event of one request among the given actions; used to name the reviewer. */
+	java.util.Optional<VerificationHistoryEntry> findFirstByVerificationIdAndActionInOrderByOccurredAtDescIdDesc(
+			UUID verificationId, java.util.Collection<HistoryAction> actions);
+
 }
