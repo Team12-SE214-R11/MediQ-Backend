@@ -33,7 +33,7 @@ Decided in `MediQ-Docs/Architecture-And-Database-Design/01-Architecture/ADR-001-
 - **Build & Quality**: Apache Maven (`./mvnw`), JaCoCo coverage report, GitHub Actions CI (no CD yet).
 - **Containerization**: Docker & Docker Compose (`docker-compose.yml` for dev services, `docker-compose.prod.yml` for production), Nginx as the single entry point.
 
-> **Current state**: the repository is still the Spring Initializr skeleton (`MediqBackendApplication` + one context test). Flyway, Redis, Security, Actuator, MinIO and the modules below are built in Phase 5 following the design docs.
+> **Current state**: all six sub-systems below are implemented and expose the 84 operations of the OpenAPI contract, on Flyway migrations `V1` (schema) and `V2` (indexes). Sample data lives in `db/seed` and loads only with the `dev` profile. Production starts empty; create the Admin as described in `README.md`.
 
 ---
 
@@ -53,7 +53,7 @@ AI agents and backend developers working on this service should focus on the six
 - Submit, resubmit, update, approve, reject, revoke, undo rejection; verification history; private license images in the `mediq-private` bucket.
 
 ### 4. Content & Social — `content`, `social`
-- Questions, Articles + revisions, Tags (specialties), Images (PENDING → ATTACHED → ORPHANED/SOFT_DELETED), Comments (reply threads), Votes, Bookmarks, global search (FTS).
+- Questions, Articles + revisions, Tags (specialties), Images (PENDING → CONFIRMED → DETACHED, or ORPHANED / SOFT_DELETED), Comments (reply threads), Votes, Bookmarks, global search (FTS).
 
 ### 5. Notifications — `notification`
 - Created inside the transaction of the triggering action; the client polls `GET /api/v1/notifications/unread-count` every 30–60 s (no WebSocket).
@@ -63,7 +63,7 @@ AI agents and backend developers working on this service should focus on the six
 - Four scheduled jobs: orphan-image cleanup, license-image purge, auto-unsuspend, email outbox sender.
 
 ### 7. System Health & Operations
-- Actuator `/actuator/health` is **planned** for the container healthcheck (Deployment doc section 7). Until it is added, the compose healthcheck only checks that port 8080 accepts connections.
+- Actuator `/actuator/health` is exposed and public. The backend container healthcheck in the compose files still only checks that port 8080 accepts connections (Deployment doc section 7).
 
 ---
 
