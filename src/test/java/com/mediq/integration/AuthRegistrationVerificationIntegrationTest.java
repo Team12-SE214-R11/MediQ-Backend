@@ -2,7 +2,6 @@ package com.mediq.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -11,10 +10,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.mediq.auth.internal.TokenHashUtils;
 import com.mediq.common.mail.MailAdapter;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.entity.Account;
@@ -31,6 +32,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 /**
  * End-to-end integration test against real PostgreSQL and Redis verifying register -> outbox email ->
@@ -57,12 +59,16 @@ class AuthRegistrationVerificationIntegrationTest {
 	@MockitoBean
 	private MailAdapter mailAdapter;
 
+	private final String suffix = UUID.randomUUID().toString().substring(0, 8);
+	private final String email = "auth.it." + suffix + "@example.test";
+	private final String unknownEmail = "missing." + email;
 	private UUID createdAccountId;
 
 	@AfterEach
 	void cleanUp() {
+		redisTemplate.delete(resendKey(email));
+		redisTemplate.delete(resendKey(unknownEmail));
 		if (createdAccountId != null) {
-			redisTemplate.delete("mediq:rate:resend:" + createdAccountId);
 			jdbcTemplate.update("DELETE FROM email_outbox WHERE account_id = ?", createdAccountId);
 			jdbcTemplate.update("DELETE FROM email_verification_tokens WHERE account_id = ?", createdAccountId);
 			jdbcTemplate.execute("ALTER TABLE accounts DISABLE TRIGGER trg_accounts_guard");
@@ -78,8 +84,6 @@ class AuthRegistrationVerificationIntegrationTest {
 
 	@Test
 	void registerResendAndVerifyEmailWorkEndToEndWithPostgresAndRedis() throws Exception {
-		String suffix = UUID.randomUUID().toString().substring(0, 8);
-		String email = "auth.it." + suffix + "@example.test";
 		String username = "auth_it_" + suffix;
 
 		String responseJson = mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
@@ -109,25 +113,16 @@ class AuthRegistrationVerificationIntegrationTest {
 				textCaptor.capture());
 		String firstToken = extractToken(textCaptor.getValue());
 
-		// Resend issues a new token and invalidates the first one; second immediate resend hits 429 cooldown.
-		mvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{ "email": "%s" }
-					""".formatted(email)))
-			.andExpect(status().isOk());
+		// TC-AUTH-38: both addresses yield the same 200, 429, 429, 429 sequence.
+		String accepted = assertResendSequence(email);
+		assertThat(assertResendSequence(unknownEmail)).isEqualTo(accepted);
+		assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM email_outbox WHERE to_email = ?",
+				Integer.class, unknownEmail)).isZero();
 
 		verify(mailAdapter, timeout(5_000).times(2)).send(anyString(), anyString(), anyString(),
 				textCaptor.capture());
 		String secondToken = extractToken(textCaptor.getValue());
 		assertThat(secondToken).isNotEqualTo(firstToken);
-
-		mvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{ "email": "%s" }
-					""".formatted(email)))
-			.andExpect(status().isTooManyRequests())
-			.andExpect(header().exists(HttpHeaders.RETRY_AFTER))
-			.andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"));
 
 		// Old token invalidated -> 400 VERIFICATION_TOKEN_INVALID
 		mvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON).content("""
@@ -146,14 +141,40 @@ class AuthRegistrationVerificationIntegrationTest {
 		Account verified = accountRepository.findById(createdAccountId).orElseThrow();
 		assertThat(verified.isEmailVerified()).isTrue();
 
-		// Already-verified account gets the same generic 200 as unknown emails and no new email (anti-enumeration).
-		mvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
+		// Verification must not reset the cooldown. After expiry, return the same 200 without sending.
+		resend(email).andExpect(status().isTooManyRequests());
+		redisTemplate.delete(resendKey(email));
+		assertThat(assertResendSequence(email)).isEqualTo(accepted);
+		verify(mailAdapter, times(2)).send(anyString(), anyString(), anyString(), anyString());
+	}
+
+	private String assertResendSequence(String address) throws Exception {
+		String accepted = resend(address).andExpect(status().isOk())
+			.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+			.andExpect(jsonPath("$.message").isNotEmpty())
+			.andReturn().getResponse().getContentAsString();
+
+		String variant = "  " + address.toUpperCase(Locale.ROOT) + "  ";
+		for (String repeat : new String[] { variant, address, address }) {
+			var result = resend(repeat).andExpect(status().isTooManyRequests())
+				.andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
+				.andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+			int retry = Integer.parseInt(result.andReturn().getResponse().getHeader(HttpHeaders.RETRY_AFTER));
+			assertThat(retry).isBetween(1, 60);
+			result.andExpect(jsonPath("$.details.retryAfterSeconds").value(retry));
+		}
+		return accepted;
+	}
+
+	private ResultActions resend(String address) throws Exception {
+		return mvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
 			.content("""
 					{ "email": "%s" }
-					""".formatted(email)))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.code").doesNotExist());
-		verify(mailAdapter, times(2)).send(anyString(), anyString(), anyString(), anyString());
+					""".formatted(address)));
+	}
+
+	private static String resendKey(String address) {
+		return "mediq:rate:resend:" + TokenHashUtils.sha256Hex(address);
 	}
 
 	private static String extractToken(String textBody) {

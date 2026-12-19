@@ -170,25 +170,22 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toVerifySuccessResponse();
 	}
 
-	/** Re-sends a verification email within per-account cooldown/hourly limits while hiding unknown emails. */
+	/** Applies the same resend limits regardless of whether the address belongs to an eligible account. */
 	@Override
 	@Transactional
 	public MessageResponse resendVerification(ResendVerificationRequest request) {
 		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
-		AccountAuthView account = userAccountService.findActiveOrSuspendedByEmail(normalizedEmail).orElse(null);
-		if (account == null || account.status() == AccountStatus.SUSPENDED || account.emailVerified()) {
-			// Anti-enumeration (UC-AUTH-002.2 A1): unknown, suspended and already-verified emails all get the same 200, no email.
-			return AuthMapper.toResendAcceptedResponse();
-		}
-
-		OptionalLong retryAfter = resendRateLimiter.checkAndRecord(account.id());
+		OptionalLong retryAfter = resendRateLimiter.checkAndRecord(normalizedEmail);
 		if (retryAfter.isPresent()) {
 			throw AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS,
 					Map.of("retryAfterSeconds", retryAfter.getAsLong()));
 		}
 
-		verificationTokenRepository.deleteUnusedByAccountId(account.id());
-		issueAndEnqueueVerification(account);
+		AccountAuthView account = userAccountService.findActiveOrSuspendedByEmail(normalizedEmail).orElse(null);
+		if (account != null && account.status() == AccountStatus.ACTIVE && !account.emailVerified()) {
+			verificationTokenRepository.deleteUnusedByAccountId(account.id());
+			issueAndEnqueueVerification(account);
+		}
 
 		return AuthMapper.toResendAcceptedResponse();
 	}

@@ -249,12 +249,12 @@ class AuthServiceTest {
 	}
 
 	@Test
-	void resendVerificationHidesUnknownEmailEnforcesStatusAndRateLimitAndReplacesOldTokens() {
+	void resendVerificationCountsUnknownVerifiedAndSuspendedEmailsWithoutIssuingTokens() {
 		when(userAccountService.findActiveOrSuspendedByEmail("unknown@example.test")).thenReturn(Optional.empty());
 		MessageResponse unknownResp = authService
 			.resendVerification(new ResendVerificationRequest("Unknown@Example.TEST"));
 		assertThat(unknownResp.message()).isEqualTo(AuthMapper.RESEND_ACCEPTED_MESSAGE);
-		verifyNoInteractions(resendRateLimiter, verificationTokenRepository, emailOutboxService);
+		verify(resendRateLimiter).checkAndRecord("unknown@example.test");
 
 		UUID accountId = UUID.randomUUID();
 		when(userAccountService.findActiveOrSuspendedByEmail("verified@example.test"))
@@ -268,13 +268,15 @@ class AuthServiceTest {
 					Role.NORMAL_USER, AccountStatus.SUSPENDED, false, null, null)));
 		assertThat(authService.resendVerification(new ResendVerificationRequest("suspended@example.test")).message())
 			.isEqualTo(AuthMapper.RESEND_ACCEPTED_MESSAGE);
-		verifyNoInteractions(resendRateLimiter, verificationTokenRepository, emailOutboxService);
+		verify(resendRateLimiter).checkAndRecord("verified@example.test");
+		verify(resendRateLimiter).checkAndRecord("suspended@example.test");
+		verifyNoInteractions(verificationTokenRepository, emailOutboxService);
+	}
 
-		when(userAccountService.findActiveOrSuspendedByEmail("pending@example.test"))
-			.thenReturn(Optional.of(new AccountAuthView(accountId, "pending@example.test", "u2", "U2",
-					Role.NORMAL_USER, AccountStatus.ACTIVE, false, null, null)));
-		when(resendRateLimiter.checkAndRecord(accountId)).thenReturn(OptionalLong.of(42L));
-		assertThatThrownBy(() -> authService.resendVerification(new ResendVerificationRequest("pending@example.test")))
+	@Test
+	void resendVerificationRejectsThrottledRequestsBeforeAccountLookup() {
+		when(resendRateLimiter.checkAndRecord("limited@example.test")).thenReturn(OptionalLong.of(42L));
+		assertThatThrownBy(() -> authService.resendVerification(new ResendVerificationRequest("Limited@Example.TEST")))
 			.isInstanceOf(AppException.class)
 			.satisfies(ex -> {
 				AppException appEx = (AppException) ex;
@@ -282,9 +284,18 @@ class AuthServiceTest {
 				assertThat(appEx.getDetails()).containsEntry("retryAfterSeconds", 42L);
 			});
 
-		when(resendRateLimiter.checkAndRecord(accountId)).thenReturn(OptionalLong.empty());
+		verifyNoInteractions(userAccountService, verificationTokenRepository, emailOutboxService);
+	}
+
+	@Test
+	void resendVerificationReplacesUnusedTokensOnlyForAnEligibleAccount() {
+		UUID accountId = UUID.randomUUID();
+		when(userAccountService.findActiveOrSuspendedByEmail("pending@example.test"))
+			.thenReturn(Optional.of(new AccountAuthView(accountId, "pending@example.test", "u2", "U2",
+					Role.NORMAL_USER, AccountStatus.ACTIVE, false, null, null)));
 		MessageResponse okResp = authService.resendVerification(new ResendVerificationRequest("pending@example.test"));
 		assertThat(okResp.message()).isEqualTo(AuthMapper.RESEND_ACCEPTED_MESSAGE);
+		verify(resendRateLimiter).checkAndRecord("pending@example.test");
 		verify(verificationTokenRepository).deleteUnusedByAccountId(accountId);
 		verify(verificationTokenRepository).save(any(EmailVerificationToken.class));
 		verify(emailOutboxService).enqueueVerificationEmail(eq(accountId), eq("pending@example.test"), eq("U2"),
