@@ -2,24 +2,50 @@ package com.mediq.auth.internal;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.OptionalLong;
-import java.util.Set;
-import java.util.UUID;
 
 import com.mediq.auth.ResendVerificationRateLimiter;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 /** Redis-backed sliding-window rate limiter for {@code POST /auth/resend-verification} (UC-AUTH-002.2). */
 @Component
 public class RedisResendVerificationRateLimiter implements ResendVerificationRateLimiter {
 
-	static final String KEY_PREFIX = "mediq:rate:resend:";
-	static final Duration COOLDOWN = Duration.ofSeconds(60);
-	static final Duration WINDOW = Duration.ofHours(1);
-	static final int MAX_PER_WINDOW = 5;
+	private static final String KEY_PREFIX = "mediq:rate:resend:";
+	private static final Duration COOLDOWN = Duration.ofSeconds(60);
+	private static final Duration WINDOW = Duration.ofHours(1);
+	private static final int MAX_PER_WINDOW = 5;
+
+	// Check and reserve a slot atomically so concurrent requests cannot both issue a token.
+	// Each member is its own timestamp in milliseconds, unique because of the cooldown.
+	private static final RedisScript<Long> CHECK_AND_RECORD = RedisScript.of("""
+			local key = KEYS[1]
+			local now = tonumber(ARGV[1])
+			local cooldown = tonumber(ARGV[2])
+			local window = tonumber(ARGV[3])
+			local limit = tonumber(ARGV[4])
+
+			redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+			local attempts = redis.call('ZRANGE', key, 0, -1)
+			local count = #attempts
+			if count > 0 then
+			    local nextAllowed = tonumber(attempts[count]) + cooldown
+			    if count >= limit then
+			        nextAllowed = math.max(nextAllowed, tonumber(attempts[1]) + window)
+			    end
+			    if nextAllowed > now then
+			        return math.ceil((nextAllowed - now) / 1000)
+			    end
+			end
+
+			redis.call('ZADD', key, ARGV[1], ARGV[1])
+			redis.call('PEXPIRE', key, window)
+			return 0
+			""", Long.class);
 
 	private final StringRedisTemplate redisTemplate;
 	private final Clock clock;
@@ -29,56 +55,12 @@ public class RedisResendVerificationRateLimiter implements ResendVerificationRat
 		this.clock = clock;
 	}
 
-	/** Enforces 60-second cooldown and max 5 verification resends per hour via a Redis sorted set. */
 	@Override
-	public OptionalLong checkAndRecord(UUID accountId) {
-		String key = KEY_PREFIX + accountId;
-		long nowMs = clock.instant().toEpochMilli();
-		long windowStartMs = nowMs - WINDOW.toMillis();
-
-		ZSetOperations<String, String> zset = redisTemplate.opsForZSet();
-		zset.removeRangeByScore(key, 0, windowStartMs);
-
-		Set<ZSetOperations.TypedTuple<String>> entries = zset.rangeWithScores(key, 0, -1);
-		if (entries != null && !entries.isEmpty()) {
-			long retryMs = 0L;
-			long oldestMs = Long.MAX_VALUE;
-			long latestMs = Long.MIN_VALUE;
-			for (ZSetOperations.TypedTuple<String> entry : entries) {
-				Double score = entry.getScore();
-				if (score == null) {
-					continue;
-				}
-				long ts = score.longValue();
-				if (ts < oldestMs) {
-					oldestMs = ts;
-				}
-				if (ts > latestMs) {
-					latestMs = ts;
-				}
-			}
-			if (latestMs != Long.MIN_VALUE) {
-				long cooldownLeftMs = (latestMs + COOLDOWN.toMillis()) - nowMs;
-				if (cooldownLeftMs > 0) {
-					retryMs = Math.max(retryMs, cooldownLeftMs);
-				}
-			}
-			if (entries.size() >= MAX_PER_WINDOW && oldestMs != Long.MAX_VALUE) {
-				long windowLeftMs = (oldestMs + WINDOW.toMillis()) - nowMs;
-				if (windowLeftMs > 0) {
-					retryMs = Math.max(retryMs, windowLeftMs);
-				}
-			}
-			if (retryMs > 0) {
-				long retrySeconds = Math.max(1L, (retryMs + 999L) / 1000L);
-				return OptionalLong.of(retrySeconds);
-			}
-		}
-
-		String member = nowMs + ":" + UUID.randomUUID();
-		zset.add(key, member, nowMs);
-		redisTemplate.expire(key, WINDOW);
-		return OptionalLong.empty();
+	public OptionalLong checkAndRecord(String normalizedEmail) {
+		String key = KEY_PREFIX + TokenHashUtils.sha256Hex(normalizedEmail);
+		long retrySeconds = redisTemplate.execute(CHECK_AND_RECORD, List.of(key), Long.toString(clock.millis()),
+				Long.toString(COOLDOWN.toMillis()), Long.toString(WINDOW.toMillis()), Integer.toString(MAX_PER_WINDOW));
+		return retrySeconds == 0 ? OptionalLong.empty() : OptionalLong.of(retrySeconds);
 	}
 
 }

@@ -76,6 +76,7 @@ public class AuthServiceImpl implements AuthService {
 	private final TwoFactorStateStore twoFactorStateStore;
 	private final PasskeyService passkeyService;
 	private final PasswordEncoder passwordEncoder;
+	private final String dummyPasswordHash;
 	private final PasswordConfirmationLimiter passwordConfirmationLimiter;
 	private final Clock clock;
 
@@ -97,6 +98,7 @@ public class AuthServiceImpl implements AuthService {
 		this.twoFactorStateStore = twoFactorStateStore;
 		this.passkeyService = passkeyService;
 		this.passwordEncoder = passwordEncoder;
+		this.dummyPasswordHash = passwordEncoder.encode(TokenHashUtils.generateOneTimeToken());
 		this.passwordConfirmationLimiter = passwordConfirmationLimiter;
 		this.clock = clock;
 	}
@@ -168,25 +170,22 @@ public class AuthServiceImpl implements AuthService {
 		return AuthMapper.toVerifySuccessResponse();
 	}
 
-	/** Re-sends a verification email within per-account cooldown/hourly limits while hiding unknown emails. */
+	/** Applies the same resend limits regardless of whether the address belongs to an eligible account. */
 	@Override
 	@Transactional
 	public MessageResponse resendVerification(ResendVerificationRequest request) {
 		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
-		AccountAuthView account = userAccountService.findActiveOrSuspendedByEmail(normalizedEmail).orElse(null);
-		if (account == null || account.status() == AccountStatus.SUSPENDED || account.emailVerified()) {
-			// Anti-enumeration (UC-AUTH-002.2 A1): unknown, suspended and already-verified emails all get the same 200, no email.
-			return AuthMapper.toResendAcceptedResponse();
-		}
-
-		OptionalLong retryAfter = resendRateLimiter.checkAndRecord(account.id());
+		OptionalLong retryAfter = resendRateLimiter.checkAndRecord(normalizedEmail);
 		if (retryAfter.isPresent()) {
 			throw AppException.withDetails(CommonErrorCode.TOO_MANY_REQUESTS,
 					Map.of("retryAfterSeconds", retryAfter.getAsLong()));
 		}
 
-		verificationTokenRepository.deleteUnusedByAccountId(account.id());
-		issueAndEnqueueVerification(account);
+		AccountAuthView account = userAccountService.findActiveOrSuspendedByEmail(normalizedEmail).orElse(null);
+		if (account != null && account.status() == AccountStatus.ACTIVE && !account.emailVerified()) {
+			verificationTokenRepository.deleteUnusedByAccountId(account.id());
+			issueAndEnqueueVerification(account);
+		}
 
 		return AuthMapper.toResendAcceptedResponse();
 	}
@@ -195,8 +194,12 @@ public class AuthServiceImpl implements AuthService {
 	@Override
 	public LoginOutcome login(LoginRequest request, ClientMetadata metadata) {
 		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
-		AccountCredentialView account = userAccountService.findCredentialsByEmail(normalizedEmail)
-			.orElseThrow(() -> new AppException(AuthErrorCode.INVALID_CREDENTIALS));
+		AccountCredentialView account = userAccountService.findCredentialsByEmail(normalizedEmail).orElse(null);
+		if (account == null) {
+			// Missing and deleted accounts must incur the same password check as a wrong password (REQ-AUTH-003).
+			passwordEncoder.matches(request.password(), dummyPasswordHash);
+			throw new AppException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
 
 		Instant now = clock.instant();
 		if (account.lockedUntil() != null && account.lockedUntil().isAfter(now)) {
