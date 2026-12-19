@@ -2,6 +2,7 @@ package com.mediq.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -10,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.util.UUID;
 
+import com.mediq.auth.AuthErrorCode;
 import com.mediq.user.AccountRepository;
 import com.mediq.user.entity.Account;
 import jakarta.servlet.http.Cookie;
@@ -130,15 +132,26 @@ class AuthSessionIntegrationTest {
 	}
 
 	@Test
+	void wrongPasswordAndUnknownOrDeletedEmailReturnTheSameLoginError() throws Exception {
+		Account account = createVerifiedUser();
+		String email = account.getEmail();
+
+		assertInvalidCredentials(email);
+		assertInvalidCredentials("missing." + email);
+		assertThat(accountRepository.findById(account.getId()).orElseThrow().getFailedLoginCount()).isOne();
+
+		// BR-25 scrubs the email and resets the failure count on deletion.
+		jdbcTemplate.update("UPDATE accounts SET status = 'DELETED' WHERE id = ?", account.getId());
+		assertInvalidCredentials(email);
+		assertThat(accountRepository.findById(account.getId()).orElseThrow().getFailedLoginCount()).isZero();
+	}
+
+	@Test
 	void fiveConsecutiveWrongPasswordsLockLoginEvenForCorrectPassword() throws Exception {
 		Account account = createVerifiedUser();
 
 		for (int i = 0; i < 5; i++) {
-			mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
-					{ "email": "%s", "password": "WrongPassword1!" }
-					""".formatted(account.getEmail())))
-				.andExpect(status().isUnauthorized())
-				.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+			assertInvalidCredentials(account.getEmail());
 		}
 
 		mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
@@ -147,6 +160,19 @@ class AuthSessionIntegrationTest {
 			.andExpect(status().isLocked())
 			.andExpect(jsonPath("$.code").value("ACCOUNT_LOCKED"))
 			.andExpect(jsonPath("$.details.lockExpiresAt").isNotEmpty());
+	}
+
+	private void assertInvalidCredentials(String email) throws Exception {
+		mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
+				{ "email": "%s", "password": "WrongPassword1!" }
+				""".formatted(email)))
+			.andExpect(status().isUnauthorized())
+			.andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+			.andExpect(jsonPath("$.status").value(401))
+			.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
+			.andExpect(jsonPath("$.message").value(AuthErrorCode.INVALID_CREDENTIALS.defaultMessage()))
+			.andExpect(jsonPath("$.errors").value(nullValue()))
+			.andExpect(jsonPath("$.details").value(nullValue()));
 	}
 
 	private Account createVerifiedUser() {

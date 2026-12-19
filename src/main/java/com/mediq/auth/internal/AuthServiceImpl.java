@@ -76,6 +76,7 @@ public class AuthServiceImpl implements AuthService {
 	private final TwoFactorStateStore twoFactorStateStore;
 	private final PasskeyService passkeyService;
 	private final PasswordEncoder passwordEncoder;
+	private final String dummyPasswordHash;
 	private final PasswordConfirmationLimiter passwordConfirmationLimiter;
 	private final Clock clock;
 
@@ -97,6 +98,7 @@ public class AuthServiceImpl implements AuthService {
 		this.twoFactorStateStore = twoFactorStateStore;
 		this.passkeyService = passkeyService;
 		this.passwordEncoder = passwordEncoder;
+		this.dummyPasswordHash = passwordEncoder.encode(TokenHashUtils.generateOneTimeToken());
 		this.passwordConfirmationLimiter = passwordConfirmationLimiter;
 		this.clock = clock;
 	}
@@ -195,8 +197,12 @@ public class AuthServiceImpl implements AuthService {
 	@Override
 	public LoginOutcome login(LoginRequest request, ClientMetadata metadata) {
 		String normalizedEmail = request.email().toLowerCase(Locale.ROOT);
-		AccountCredentialView account = userAccountService.findCredentialsByEmail(normalizedEmail)
-			.orElseThrow(() -> new AppException(AuthErrorCode.INVALID_CREDENTIALS));
+		AccountCredentialView account = userAccountService.findCredentialsByEmail(normalizedEmail).orElse(null);
+		if (account == null) {
+			// Missing and deleted accounts must incur the same password check as a wrong password (REQ-AUTH-003).
+			passwordEncoder.matches(request.password(), dummyPasswordHash);
+			throw new AppException(AuthErrorCode.INVALID_CREDENTIALS);
+		}
 
 		Instant now = clock.instant();
 		if (account.lockedUntil() != null && account.lockedUntil().isAfter(now)) {

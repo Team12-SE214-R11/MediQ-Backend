@@ -5,9 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -109,10 +111,12 @@ class AuthServiceTest {
 
 	@BeforeEach
 	void setUp() {
+		when(passwordEncoder.encode(anyString())).thenReturn("dummy-hash");
 		authService = new AuthServiceImpl(userAccountService, verificationTokenRepository, passwordResetTokenRepository,
 				refreshSessionService, emailOutboxService, resendRateLimiter, totpService, totpSecretCipher,
 				twoFactorStateStore, passkeyService, passwordEncoder, passwordConfirmationLimiter,
 				Clock.fixed(NOW, ZoneOffset.UTC));
+		clearInvocations(passwordEncoder); // Only count password operations performed during the request.
 	}
 
 	@Test
@@ -288,16 +292,25 @@ class AuthServiceTest {
 	}
 
 	@Test
-	void loginEnforcesLockoutBeforePasswordChecksRecordsFailureAndChecksStatusOnlyAfterMatch() {
-		UUID accountId = UUID.randomUUID();
-
+	void loginWithoutCredentialsChecksThePrecomputedHashOnceAndRejectsEvenAMatch() {
 		when(userAccountService.findCredentialsByEmail("missing@example.test")).thenReturn(Optional.empty());
+		when(passwordEncoder.matches("MediQ2026!", "dummy-hash")).thenReturn(true);
+
 		assertThatThrownBy(() -> authService.login(new LoginRequest("Missing@Example.TEST", "MediQ2026!"),
 				ClientMetadata.empty()))
 			.isInstanceOf(AppException.class)
 			.extracting("errorCode")
 			.isEqualTo(AuthErrorCode.INVALID_CREDENTIALS);
-		verifyNoInteractions(passwordEncoder);
+
+		verify(passwordEncoder).matches("MediQ2026!", "dummy-hash");
+		verifyNoMoreInteractions(passwordEncoder);
+		verify(userAccountService, never()).recordFailedLoginAttempt(any());
+		verifyNoInteractions(refreshSessionService, twoFactorStateStore);
+	}
+
+	@Test
+	void loginEnforcesLockoutBeforePasswordChecksRecordsFailureAndChecksStatusOnlyAfterMatch() {
+		UUID accountId = UUID.randomUUID();
 
 		Instant lockExpires = NOW.plusSeconds(600);
 		AccountCredentialView lockedAccount = new AccountCredentialView(accountId, "locked@example.test", "locked1",
@@ -325,6 +338,8 @@ class AuthServiceTest {
 			.isInstanceOf(AppException.class)
 			.extracting("errorCode")
 			.isEqualTo(AuthErrorCode.INVALID_CREDENTIALS);
+		verify(passwordEncoder).matches("WrongPass!", "hash");
+		verifyNoMoreInteractions(passwordEncoder);
 		verify(userAccountService).recordFailedLoginAttempt(accountId);
 
 		when(passwordEncoder.matches("MediQ2026!", "hash")).thenReturn(true);
